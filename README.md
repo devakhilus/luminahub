@@ -1,3 +1,5 @@
+![LuminaHub — Discover screen](assets/luminahub-discover.png)
+
 # LuminaHub — an app store for every Linux distribution
 
 **LuminaHub by Akhil Uthaman.**
