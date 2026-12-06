@@ -1,0 +1,70 @@
+Name:           luminahub
+Version:        0.5.0
+Release:        1%{?dist}
+Summary:        LuminaHub by Akhil Uthaman - app store for every Linux distribution
+License:        MIT
+BuildArch:      x86_64
+URL:            https://t.me/LinuxLuminaries
+Vendor:         Akhil Uthaman
+Requires:       glibc
+Recommends:     polkit
+Recommends:     flatpak
+Recommends:     python3-gi
+Recommends:     webkit2gtk4.1
+
+%description
+LuminaHub by Akhil Uthaman - a fast, Play-Store-style software centre with no account
+and no daemon.
+
+It installs and removes applications through the distribution's own package
+manager (dnf, zypper, apt, pacman, apk) or Flatpak, detects what is already
+installed, and opens as a clean app window. It also searches the configured
+repositories directly (with a dependency preview), and manages those
+repositories - add, enable, disable and remove - from its Settings panel.
+The entire interface is embedded in a single 700 KB binary, so it starts
+instantly.
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}/usr/bin \
+         %{buildroot}/usr/lib/luminahub \
+         %{buildroot}/usr/share/applications \
+         %{buildroot}/usr/share/icons/hicolor/scalable/apps
+install -m 0755 /tmp/luminahub-debroot/usr/lib/luminahub/luminahub %{buildroot}/usr/lib/luminahub/luminahub
+install -m 0755 /tmp/luminahub-debroot/usr/lib/luminahub/luminahub-window %{buildroot}/usr/lib/luminahub/luminahub-window
+install -m 0755 /tmp/luminahub-debroot/usr/bin/luminahub-gui %{buildroot}/usr/bin/luminahub-gui
+install -m 0644 /tmp/luminahub-debroot/usr/share/applications/LuminaHub.desktop %{buildroot}/usr/share/applications/LuminaHub.desktop
+install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/luminahub.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/luminahub.svg
+
+%files
+/usr/bin/luminahub-gui
+/usr/lib/luminahub/luminahub
+/usr/lib/luminahub/luminahub-window
+/usr/share/applications/LuminaHub.desktop
+/usr/share/icons/hicolor/scalable/apps/luminahub.svg
+
+%changelog
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.5.0-1
+- Rebrand AppHub to LuminaHub: new name, package, binary, config and desktop entries.
+- Rebuilt for Red Hat, Debian/Ubuntu and as a portable AppImage.
+
+* Sun Dec 06 2026 LuminaHub <luminahub@localhost> - 0.4.0-1
+- Updates: a new Updates view lists every pending package and Flatpak update, with one-click
+  update per item or everything at once, a live log, and an Update button on installed apps.
+- Bump to 0.4.0.
+
+* Sun Dec 06 2026 LuminaHub <luminahub@localhost> - 0.3.1-1
+- Fix repository search: drop the --available flag that broke dnf search, tolerate looser output, surface command errors, and stop caching failed searches.
+- Search the distribution's repositories, not just the built-in catalog.
+- Install any repository package with its dependencies, with a dependency list.
+- Settings: add, enable, disable and remove repositories, pick the install source.
+- Choose which enabled repository a package install comes from.
+- Developer credit and Telegram channel in the sidebar.
+
+* Sun Dec 06 2026 LuminaHub <luminahub@localhost> - 0.2.0-1
+- Choose the source per app: distribution repository or Flatpak.
+- Own GTK/WebKit window instead of a browser tab.
+- One-click Flatpak setup, and a terminal fallback when no polkit agent exists.
+
+* Sun Dec 06 2026 LuminaHub <luminahub@localhost> - 0.1.0-1
+- First release: discover, search, install and remove apps on any distribution.

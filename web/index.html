@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LuminaHub — Linux App Store</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.5 8h15l-1.2 11.2a2 2 0 0 1-2 1.8H7.7a2 2 0 0 1-2-1.8L4.5 8Z"/>
+          <path d="M8.7 8V6.4a3.3 3.3 0 0 1 6.6 0V8"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <span class="brand-name">LuminaHub</span>
+        <span class="brand-sub">App store by Akhil Uthaman</span>
+      </div>
+    </div>
+
+    <div class="search-wrap">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>
+      </svg>
+      <input id="search" type="search" placeholder="Search apps and repository packages" autocomplete="off" spellcheck="false" />
+      <kbd>/</kbd>
+    </div>
+
+    <button class="pref-pill" id="pref-pill" title="Change the preferred install source">
+      <span class="pref-dot"></span>
+      <span id="pref-text">Repository first</span>
+    </button>
+
+    <div class="env" id="env" title="Detected system">
+      <span class="dot"></span>
+      <span id="env-text">Detecting…</span>
+    </div>
+
+    <button class="icon-btn" id="btn-settings" aria-label="Repositories and settings" title="Repositories and settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"/>
+        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="body">
+    <aside class="sidebar">
+      <nav id="nav">
+        <button class="nav-item active" data-cat="__all">Discover</button>
+        <button class="nav-item" data-cat="__installed">Installed</button>
+        <button class="nav-item" data-cat="__updates">Updates<span class="nav-badge" id="updates-badge" hidden></span></button>
+        <div class="nav-label">Categories</div>
+        <div id="cats"></div>
+      </nav>
+      <div class="side-foot">
+        <div class="side-card dev-card">
+          <div class="dev-top">
+            <div class="dev-logo" aria-hidden="true">
+              <svg viewBox="0 0 48 48" role="img">
+                <defs>
+                  <linearGradient id="devg" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#4f8dff"/>
+                    <stop offset="1" stop-color="#7c5cff"/>
+                  </linearGradient>
+                </defs>
+                <rect width="48" height="48" rx="14" fill="url(#devg)"/>
+                <path d="M14 34 21.5 14h5L34 34h-5.4l-1.5-4.4h-6.6L19 34Zm7.6-8.8h4.2l-2.1-6.2Z" fill="#fff"/>
+                <path d="M28.6 34h4.4l-1.6-4.6Z" fill="#ffffff" opacity=".55"/>
+              </svg>
+            </div>
+            <div class="dev-id">
+              <strong>Akhil Uthaman</strong>
+              <span>aka Merwick</span>
+            </div>
+          </div>
+          <p class="dev-note"><strong>LuminaHub by Akhil Uthaman.</strong> Free, no account needed, and your apps install through your own distribution.</p>
+          <a class="tg" href="https://t.me/LinuxLuminaries" target="_blank" rel="noreferrer" title="Telegram: LinuxLuminaries">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="currentColor" d="M21.9 4.6 2.9 11.9c-1 .4-1 1.7.1 2l4.5 1.4 1.7 5.2c.3.9 1.4 1.1 2 .4l2.4-2.3 4.5 3.3c.8.6 1.9.1 2.1-.8l3-14c.2-1.1-.9-1.9-1.8-1.5ZM9.6 14.7l8.4-5.2-6.7 6.1-.2 2.6-1.5-3.5Z"/>
+            </svg>
+            <span>LinuxLuminaries</span>
+          </a>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <section id="hero" class="hero"></section>
+
+      <section class="section" id="discover">
+        <div class="section-head">
+          <h2 id="section-title">Top picks</h2>
+          <div class="count" id="result-count"></div>
+        </div>
+        <div class="grid" id="grid"></div>
+        <div class="empty" id="empty" hidden>
+          <div class="empty-icon">🔍</div>
+          <h3>No apps match that</h3>
+          <p>Try a different name, or clear the search to browse everything.</p>
+        </div>
+      </section>
+
+      <section class="section" id="updates-view" hidden>
+        <div class="section-head">
+          <h2>Updates</h2>
+          <div class="count" id="updates-count"></div>
+        </div>
+        <div class="updates-bar">
+          <button class="btn btn-primary" id="update-all">Update everything</button>
+          <button class="btn btn-ghost" id="updates-refresh">Check again</button>
+          <span class="hint" id="updates-hint"></span>
+        </div>
+        <div class="repo-list" id="updates-list"></div>
+        <div class="job-panel" id="u-job" hidden>
+          <div class="job-head">
+            <span id="u-job-msg">Updating…</span>
+            <span id="u-job-pct"></span>
+          </div>
+          <div class="bar"><div class="bar-fill" id="u-job-bar"></div></div>
+          <pre class="log" id="u-log"></pre>
+        </div>
+      </section>
+
+      <section class="section repo-section" id="repo-section" hidden>
+        <div class="section-head">
+          <h2>Packages in your repositories</h2>
+          <div class="count" id="repo-count"></div>
+        </div>
+        <p class="repo-sub" id="repo-sub"></p>
+        <div class="repo-list" id="repo-results"></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<dialog id="detail" class="detail">
+  <div class="detail-inner">
+    <button class="detail-close" id="detail-close" aria-label="Close">&times;</button>
+    <div class="detail-head">
+      <div class="icon big" id="d-icon"></div>
+      <div class="detail-titles">
+        <h2 id="d-name"></h2>
+        <p id="d-tagline"></p>
+        <div class="detail-meta" id="d-meta"></div>
+      </div>
+    </div>
+    <div class="source-picker">
+      <div class="sources-title">Install from</div>
+      <div class="source-list" id="d-sources"></div>
+      <p class="source-hint" id="d-source-hint"></p>
+    </div>
+    <div class="detail-actions" id="d-actions"></div>
+    <p class="detail-desc" id="d-desc"></p>
+    <div class="job-panel" id="d-job" hidden>
+      <div class="job-head">
+        <span id="d-job-msg">Working…</span>
+        <span id="d-job-pct"></span>
+      </div>
+      <div class="bar"><div class="bar-fill" id="d-job-bar"></div></div>
+      <pre class="log" id="d-log"></pre>
+    </div>
+    <div class="detail-foot" id="d-foot"></div>
+  </div>
+</dialog>
+
+<dialog id="pkg" class="detail">
+  <div class="detail-inner">
+    <button class="detail-close" id="pkg-close" aria-label="Close">&times;</button>
+    <div class="detail-head">
+      <div class="icon big" id="p-icon">pkg</div>
+      <div class="detail-titles">
+        <h2 id="p-name"></h2>
+        <p id="p-summary"></p>
+        <div class="detail-meta" id="p-meta"></div>
+      </div>
+    </div>
+    <div class="source-picker">
+      <div class="sources-title">Install from repository</div>
+      <div class="source-list" id="p-repos"></div>
+      <p class="source-hint" id="p-hint"></p>
+    </div>
+    <div class="detail-actions" id="p-actions"></div>
+    <div class="deps" id="p-deps"></div>
+    <div class="job-panel" id="p-job" hidden>
+      <div class="job-head">
+        <span id="p-job-msg">Working…</span>
+        <span id="p-job-pct"></span>
+      </div>
+      <div class="bar"><div class="bar-fill" id="p-job-bar"></div></div>
+      <pre class="log" id="p-log"></pre>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="settings" class="detail">
+  <div class="detail-inner">
+    <button class="detail-close" id="settings-close" aria-label="Close">&times;</button>
+    <h2 class="dlg-title">Settings</h2>
+    <p class="dlg-sub" id="settings-env"></p>
+
+    <div class="setting-block">
+      <div class="sources-title">Preferred install source</div>
+      <div class="seg" id="pref-source">
+        <button data-pref="auto">Repository first</button>
+        <button data-pref="repo">Repository only</button>
+        <button data-pref="flatpak">Flatpak</button>
+      </div>
+      <p class="hint" id="pref-hint">Every app starts with this source. You can still switch it for a single app in its details.</p>
+    </div>
+
+    <div class="setting-block">
+      <div class="setting-head">
+        <div class="sources-title">Repositories</div>
+        <div class="count" id="repo-summary"></div>
+      </div>
+      <div class="repo-manage" id="repo-manage"></div>
+      <p class="hint" id="repo-manage-hint"></p>
+    </div>
+
+    <div class="setting-block">
+      <div class="sources-title">Add a repository</div>
+      <div class="form">
+        <label class="field">Name
+          <input id="r-name" placeholder="Example: Extra packages" autocomplete="off" />
+        </label>
+        <label class="field">Address
+          <input id="r-url" placeholder="https://example.org/repo" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="apt-fields" id="apt-fields" hidden>
+          <label class="field">Distribution
+            <input id="r-suite" placeholder="stable" autocomplete="off" />
+          </label>
+          <label class="field">Components
+            <input id="r-comps" placeholder="main contrib" autocomplete="off" />
+          </label>
+        </div>
+        <label class="field">Signing key (optional)
+          <input id="r-key" placeholder="https://example.org/key.gpg" autocomplete="off" spellcheck="false" />
+        </label>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="r-add">Add repository</button>
+          <span class="hint" id="r-add-hint"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<div class="toasts" id="toasts"></div>
+<script src="/app.js"></script>
+</body>
+</html>

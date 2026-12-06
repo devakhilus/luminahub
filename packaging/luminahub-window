@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""LuminaHub's own desktop window.
+
+A plain GTK window with a WebKit view: the store looks and behaves like a native
+application, with no address bar, tabs or browser menus. LuminaHub falls back to a
+Chromium app window or Firefox when GTK/WebKit is not installed, so this script
+stays optional - `luminahub-window --check` exits 0 only when it can really run.
+"""
+
+import sys
+
+
+def webkit_version():
+    """Return the usable WebKit2 version, or None when the stack is missing."""
+    try:
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        for version in ("4.1", "4.0"):
+            try:
+                gi.require_version("WebKit2", version)
+                from gi.repository import WebKit2  # noqa: F401
+                return version
+            except (ValueError, ImportError):
+                continue
+    except (ValueError, ImportError):
+        return None
+    return None
+
+
+def main(argv):
+    if "--check" in argv:
+        return 0 if webkit_version() else 3
+
+    version = webkit_version()
+    if not version:
+        print("LuminaHub window needs python3-gi and webkit2gtk4.1", file=sys.stderr)
+        return 3
+
+    url = None
+    for arg in argv:
+        if arg.startswith("http://") or arg.startswith("https://"):
+            url = arg
+            break
+    if not url:
+        url = "http://127.0.0.1:7317/"
+
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("WebKit2", version)
+    from gi.repository import Gtk, Gdk, WebKit2, GLib
+
+    GLib.set_prgname("luminahub")
+    GLib.set_application_name("LuminaHub")
+
+    window = Gtk.Window(title="LuminaHub")
+    window.set_default_size(1280, 860)
+    window.set_icon_name("luminahub")
+    window.set_position(Gtk.WindowPosition.CENTER)
+    # Dark backdrop so there is no white flash before the first paint.
+    window.override_background_color(
+        Gtk.StateFlags.NORMAL, Gdk.RGBA(0.047, 0.055, 0.075, 1.0)
+    )
+
+    view = WebKit2.WebView()
+    settings = view.get_settings()
+    settings.set_property("enable-javascript", True)
+    settings.set_property("enable-smooth-scrolling", True)
+    settings.set_property("enable-developer-extras", False)
+    context = WebKit2.WebContext.get_default()
+    context.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
+
+    view.load_uri(url)
+    window.add(view)
+    window.connect("destroy", Gtk.main_quit)
+
+    window.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

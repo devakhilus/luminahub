@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LuminaHub
+GenericName=App Store
+Comment=LuminaHub by Akhil Uthaman - install apps and games on any Linux distribution
+Exec=luminahub-gui
+Icon=luminahub
+Terminal=false
+StartupWMClass=luminahub
+Categories=System;PackageManager;GTK;
+Keywords=apps;store;software;install;remove;packages;flatpak;
+StartupNotify=true

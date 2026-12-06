@@ -1,0 +1,4 @@
+#!/bin/sh
+# LuminaHub launcher: starts the local store service and opens it in an app window.
+# Any arguments are passed through to the service (e.g. --port 7500).
+exec /usr/lib/luminahub/luminahub serve --open "$@"

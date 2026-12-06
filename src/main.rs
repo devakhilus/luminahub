@@ -1,0 +1,3512 @@
+//! LuminaHub by Akhil Uthaman - a fast, Play-Store-like application store for every Linux
+//! distribution.
+//!
+//! One static binary: it detects the distribution's package manager (dnf, zypper, apt, pacman,
+//! apk) and Flatpak, then installs or removes software through them. Every app lists all the
+//! sources it can come from (the distribution's repositories and Flatpak), and the person using
+//! it picks. The whole UI is embedded, so there is no asset directory to lose and startup is
+//! instant.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tiny_http::{Header, Method, Response, Server};
+
+const INDEX_HTML: &str = include_str!("../web/index.html");
+const STYLE_CSS: &str = include_str!("../web/style.css");
+const APP_JS: &str = include_str!("../web/app.js");
+const CATALOG_JSON: &str = include_str!("catalog.json");
+
+const FLATHUB_REPO: &str = "https://flathub.org/repo/flathub.flatpakrepo";
+
+// ---------------------------------------------------------------------------------------------
+// Catalog
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct Pkgs {
+    #[serde(default)]
+    dnf: Option<String>,
+    #[serde(default)]
+    apt: Option<String>,
+    #[serde(default)]
+    pacman: Option<String>,
+    #[serde(default)]
+    zypper: Option<String>,
+    #[serde(default)]
+    apk: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Entry {
+    id: String,
+    name: String,
+    tagline: String,
+    description: String,
+    category: String,
+    color: String,
+    #[serde(default)]
+    glyph: Option<String>,
+    #[serde(default)]
+    featured: bool,
+    #[serde(default)]
+    flatpak: Option<String>,
+    #[serde(default)]
+    pkgs: Pkgs,
+    #[serde(default)]
+    homepage: Option<String>,
+}
+
+impl Pkgs {
+    fn for_pm(&self, pm: &str) -> Option<&String> {
+        match pm {
+            "dnf" => self.dnf.as_ref(),
+            "zypper" => self.zypper.as_ref().or(self.dnf.as_ref()),
+            "apt" => self.apt.as_ref(),
+            "pacman" => self.pacman.as_ref(),
+            "apk" => self.apk.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Distribution detection
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+struct Environment {
+    distro: String,
+    id: String,
+    pm: String,
+    pm_label: String,
+    flatpak: bool,
+    flatpak_remote: bool,
+    root: bool,
+    pkexec: bool,
+    sudo_nopass: bool,
+    terminal: Option<String>,
+    can_elevate: bool,
+}
+
+fn read_os_release() -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let raw = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    for line in raw.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            let v = v.trim().trim_matches('"').to_string();
+            map.insert(k.trim().to_string(), v);
+        }
+    }
+    map
+}
+
+fn have(prog: &str) -> bool {
+    // `command -v` respects PATH and handles shell functions/builtins consistently.
+    Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {} >/dev/null 2>&1", prog))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn detect_env() -> Environment {
+    let os = read_os_release();
+    let id = os.get("ID").cloned().unwrap_or_else(|| "linux".into());
+    let name = os
+        .get("PRETTY_NAME")
+        .or_else(|| os.get("NAME"))
+        .cloned()
+        .unwrap_or_else(|| "Linux".into());
+    let like = os
+        .get("ID_LIKE")
+        .cloned()
+        .unwrap_or_default()
+        .to_lowercase();
+
+    let family = format!("{} {}", id.to_lowercase(), like);
+    let candidates: &[(&str, &str)] = &[
+        ("dnf", "DNF"),
+        ("zypper", "Zypper"),
+        ("apt-get", "APT"),
+        ("pacman", "Pacman"),
+        ("apk", "APK"),
+    ];
+
+    // Respect the distribution's own family first, then fall back to whatever exists.
+    let preferred: Vec<&str> = if family.contains("rhel")
+        || family.contains("fedora")
+        || family.contains("centos")
+        || family.contains("rocky")
+        || family.contains("alma")
+        || family.contains("mageia")
+    {
+        vec!["dnf", "zypper", "apt-get", "pacman", "apk"]
+    } else if family.contains("suse") {
+        vec!["zypper", "dnf", "apt-get", "pacman", "apk"]
+    } else if family.contains("debian") || family.contains("ubuntu") {
+        vec!["apt-get", "dnf", "zypper", "pacman", "apk"]
+    } else if family.contains("arch") || family.contains("manjaro") {
+        vec!["pacman", "apt-get", "dnf", "zypper", "apk"]
+    } else if family.contains("alpine") {
+        vec!["apk", "apt-get", "dnf", "pacman", "zypper"]
+    } else {
+        vec!["dnf", "apt-get", "zypper", "pacman", "apk"]
+    };
+
+    let mut pm = "unknown";
+    let mut label = "unknown";
+    for cand in preferred {
+        if have(cand) {
+            pm = match cand {
+                "apt-get" => "apt",
+                other => other,
+            };
+            label = candidates
+                .iter()
+                .find(|(c, _)| *c == cand)
+                .map(|(_, l)| *l)
+                .unwrap_or("unknown");
+            break;
+        }
+    }
+
+    let flatpak = have("flatpak");
+    let flatpak_remote = flatpak
+        && Command::new("flatpak")
+        .args(["remotes", "--columns=name"])
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.trim() == "flathub")
+        })
+        .unwrap_or(false);
+
+    let root = unsafe { libc_uid() } == 0;
+    let pkexec = have("pkexec");
+    // A passwordless sudo lets LuminaHub work without a polkit agent at all.
+    let sudo_nopass = !root
+        && have("sudo")
+        && Command::new("sudo")
+        .args(["-n", "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    Environment {
+        distro: name,
+        id,
+        pm: pm.to_string(),
+        pm_label: label.to_string(),
+        flatpak,
+        flatpak_remote,
+        root,
+        pkexec,
+        sudo_nopass,
+        terminal: find_terminal(),
+        can_elevate: root || pkexec || sudo_nopass,
+    }
+}
+
+/// A terminal emulator we can hand a password prompt to when polkit and passwordless sudo are
+/// both missing.
+fn find_terminal() -> Option<String> {
+    const TERMINALS: &[&str] = &[
+        "x-terminal-emulator",
+        "ptyxis",
+        "kgx",
+        "gnome-terminal",
+        "konsole",
+        "xfce4-terminal",
+        "mate-terminal",
+        "tilix",
+        "kitty",
+        "alacritty",
+        "wezterm",
+        "qterminal",
+        "lxterminal",
+        "xterm",
+        "urxvt",
+    ];
+    TERMINALS.iter().find(|t| have(t)).map(|t| t.to_string())
+}
+
+extern "C" {
+    fn getuid() -> u32;
+}
+
+unsafe fn libc_uid() -> u32 {
+    getuid()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Installed packages
+// ---------------------------------------------------------------------------------------------
+
+struct Cache {
+    at: Instant,
+    set: HashSet<String>,
+}
+
+fn run_lines(prog: &str, args: &[&str]) -> Vec<String> {
+    Command::new(prog)
+        .args(args)
+        .output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn collect_installed(env: &Environment) -> HashSet<String> {
+    let mut set = HashSet::new();
+
+    match env.pm.as_str() {
+        "dnf" | "zypper" => {
+            for line in run_lines("rpm", &["-qa", "--qf", "%{NAME}\n"]) {
+                set.insert(line.to_lowercase());
+            }
+        }
+        "apt" => {
+            for line in run_lines("dpkg-query", &["-W", "-f", "${Package} ${Status}\n"]) {
+                if line.ends_with("install ok installed") {
+                    if let Some((name, _)) = line.split_once(' ') {
+                        set.insert(name.to_lowercase());
+                    }
+                }
+            }
+        }
+        "pacman" => {
+            for line in run_lines("pacman", &["-Qq"]) {
+                set.insert(line.to_lowercase());
+            }
+        }
+        "apk" => {
+            for line in run_lines("apk", &["info"]) {
+                set.insert(line.to_lowercase());
+            }
+        }
+        _ => {}
+    }
+
+    if env.flatpak {
+        for line in run_lines("flatpak", &["list", "--app", "--columns=application"]) {
+            if !line.eq_ignore_ascii_case("Application") {
+                set.insert(line.to_lowercase());
+            }
+        }
+    }
+
+    set
+}
+
+// ---------------------------------------------------------------------------------------------
+// Jobs
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+struct Job {
+    id: String,
+    app_id: String,
+    action: String,
+    state: String,
+    percent: i32,
+    message: String,
+    log: Vec<String>,
+    source: String,
+    started: u64,
+}
+
+type Jobs = Arc<Mutex<HashMap<String, Job>>>;
+
+fn parse_percent(line: &str) -> Option<i32> {
+    let bytes: Vec<char> = line.chars().collect();
+    let mut best = None;
+    for (i, c) in bytes.iter().enumerate() {
+        if *c != '%' {
+            continue;
+        }
+        let mut j = i;
+        let mut digits = String::new();
+        while j > 0 && bytes[j - 1].is_ascii_digit() && digits.len() < 3 {
+            j -= 1;
+            digits.insert(0, bytes[j]);
+        }
+        if let Ok(v) = digits.parse::<i32>() {
+            if v <= 100 {
+                best = Some(v);
+            }
+        }
+    }
+    best
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn start_job(jobs: &Jobs, app_id: &str, action: &str, command: Vec<String>, source: String) -> Job {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let id = format!("{}-{}", app_id, nanos);
+
+    let verb = match action {
+        "remove" => "Removing",
+        "setup" => "Setting up",
+        "update" => "Updating",
+        _ => "Installing",
+    };
+
+    let job = Job {
+        id: id.clone(),
+        app_id: app_id.to_string(),
+        action: action.to_string(),
+        state: "running".into(),
+        percent: 0,
+        message: format!("{} with {}", verb, source),
+        log: vec![format!("$ {}", command.join(" "))],
+        source,
+        started: now_secs(),
+    };
+
+    jobs.lock().unwrap().insert(id.clone(), job.clone());
+
+    let jobs_bg = jobs.clone();
+    let job_id = id.clone();
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(&command[0]);
+        cmd.args(&command[1..])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let outcome = cmd.spawn();
+        let mut child = match outcome {
+            Ok(c) => c,
+            Err(e) => {
+                finish(&jobs_bg, &job_id, false, format!("Could not start: {}", e));
+                return;
+            }
+        };
+
+        let stderr_reader = child.stderr.take().map(|mut s| {
+            std::thread::spawn(move || {
+                let mut buf = String::new();
+                let _ = s.read_to_string(&mut buf);
+                buf
+            })
+        });
+
+        if let Some(stdout) = child.stdout.take() {
+            use std::io::BufRead;
+            let reader = std::io::BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                push_line(&jobs_bg, &job_id, &line);
+            }
+        }
+
+        let err_text = stderr_reader
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        for line in err_text.lines() {
+            push_line(&jobs_bg, &job_id, line);
+        }
+
+        let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+        let msg = if ok {
+            "Finished".to_string()
+        } else {
+            "Failed - see details".to_string()
+        };
+        finish(&jobs_bg, &job_id, ok, msg);
+    });
+
+    job
+}
+
+fn push_line(jobs: &Jobs, id: &str, line: &str) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    if let Ok(mut map) = jobs.lock() {
+        if let Some(job) = map.get_mut(id) {
+            let clean = sanitize(line);
+            if let Some(p) = parse_percent(&clean) {
+                if p > job.percent {
+                    job.percent = p;
+                }
+            }
+            if job.log.len() < 400 {
+                job.log.push(clean);
+            } else {
+                job.log.remove(0);
+                job.log.push(clean);
+            }
+        }
+    }
+}
+
+/// Drops ANSI escapes and carriage-return progress noise so the log is readable.
+fn sanitize(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
+        }
+        if c == '\r' {
+            out.clear();
+            continue;
+        }
+        out.push(c);
+    }
+    let trimmed = out.trim().to_string();
+    if trimmed.chars().count() > 300 {
+        let tail: String = trimmed.chars().skip(trimmed.chars().count() - 300).collect();
+        format!("...{}", tail)
+    } else {
+        trimmed
+    }
+}
+
+fn finish(jobs: &Jobs, id: &str, ok: bool, message: String) {
+    if let Ok(mut map) = jobs.lock() {
+        if let Some(job) = map.get_mut(id) {
+            job.state = if ok { "done" } else { "failed" }.into();
+            job.percent = if ok { 100 } else { job.percent };
+            job.message = message;
+            job.log.push(if ok { "Complete." } else { "Stopped with an error." }.to_string());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Installing
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Elevation {
+    Root,
+    Pkexec,
+    SudoNopass,
+}
+
+/// How LuminaHub can become root: it is already root, the desktop's own polkit password dialog can
+/// ask (pkexec), or sudo needs no password. Otherwise the person runs the command in a terminal.
+fn elevation(env: &Environment) -> Option<Elevation> {
+    if env.root {
+        Some(Elevation::Root)
+    } else if env.pkexec {
+        Some(Elevation::Pkexec)
+    } else if env.sudo_nopass {
+        Some(Elevation::SudoNopass)
+    } else {
+        None
+    }
+}
+
+fn elevation_prefix(env: &Environment) -> Option<Vec<String>> {
+    match elevation(env)? {
+        Elevation::Root => Some(Vec::new()),
+        Elevation::Pkexec => Some(vec!["pkexec".to_string()]),
+        Elevation::SudoNopass => Some(vec!["sudo".to_string(), "-n".to_string()]),
+    }
+}
+
+fn pm_install_argv(env: &Environment) -> Option<Vec<&'static str>> {
+    Some(match env.pm.as_str() {
+        "dnf" => vec!["dnf", "install", "-y"],
+        "zypper" => vec!["zypper", "--non-interactive", "install"],
+        "apt" => vec!["apt-get", "install", "-y"],
+        "pacman" => vec!["pacman", "-S", "--noconfirm", "--needed"],
+        "apk" => vec!["apk", "add"],
+        _ => return None,
+    })
+}
+
+fn pm_remove_argv(env: &Environment) -> Option<Vec<&'static str>> {
+    Some(match env.pm.as_str() {
+        "dnf" => vec!["dnf", "remove", "-y"],
+        "zypper" => vec!["zypper", "--non-interactive", "remove"],
+        "apt" => vec!["apt-get", "remove", "-y"],
+        "pacman" => vec!["pacman", "-Rns", "--noconfirm"],
+        "apk" => vec!["apk", "del"],
+        _ => return None,
+    })
+}
+
+/// The command a person can paste into a terminal themselves.
+fn manual_command(env: &Environment, base: &[&str], pkg: &str) -> String {
+    if env.root {
+        format!("{} {}", base.join(" "), pkg)
+    } else {
+        format!("sudo {} {}", base.join(" "), pkg)
+    }
+}
+
+fn flatpak_ready(env: &Environment) -> bool {
+    env.flatpak && env.flatpak_remote
+}
+
+fn flatpak_install(env: &Environment, entry: &Entry) -> Option<(Vec<String>, String)> {
+    if !flatpak_ready(env) {
+        return None;
+    }
+    let id = entry.flatpak.clone()?;
+    Some((
+        vec![
+            "flatpak".into(),
+            "install".into(),
+            "-y".into(),
+            "--noninteractive".into(),
+            "--user".into(),
+            "flathub".into(),
+            id,
+        ],
+        "Flatpak".into(),
+    ))
+}
+
+fn flatpak_remove(env: &Environment, entry: &Entry) -> Option<(Vec<String>, String)> {
+    if !env.flatpak {
+        return None;
+    }
+    let id = entry.flatpak.clone()?;
+    Some((
+        vec![
+            "flatpak".into(),
+            "uninstall".into(),
+            "-y".into(),
+            "--noninteractive".into(),
+            "--user".into(),
+            id,
+        ],
+        "Flatpak".into(),
+    ))
+}
+
+fn repo_install(env: &Environment, entry: &Entry) -> Option<(Vec<String>, String)> {
+    let pkg = entry.pkgs.for_pm(&env.pm)?.clone();
+    let base = pm_install_argv(env)?;
+    let mut argv = elevation_prefix(env)?;
+    argv.extend(base.iter().map(|s| s.to_string()));
+    argv.push(pkg);
+    Some((argv, env.pm_label.clone()))
+}
+
+fn repo_remove(env: &Environment, entry: &Entry) -> Option<(Vec<String>, String)> {
+    let pkg = entry.pkgs.for_pm(&env.pm)?.clone();
+    let base = pm_remove_argv(env)?;
+    let mut argv = elevation_prefix(env)?;
+    argv.extend(base.iter().map(|s| s.to_string()));
+    argv.push(pkg);
+    Some((argv, env.pm_label.clone()))
+}
+
+fn install_command(env: &Environment, entry: &Entry, source: &str) -> Option<(Vec<String>, String)> {
+    match source {
+        "flatpak" => flatpak_install(env, entry),
+        "repo" => repo_install(env, entry),
+        // Default: the distribution's own repository first (it joins the system's updates),
+        // then Flatpak.
+        _ => repo_install(env, entry).or_else(|| flatpak_install(env, entry)),
+    }
+}
+
+fn remove_command(
+    env: &Environment,
+    entry: &Entry,
+    installed: &HashSet<String>,
+    source: &str,
+) -> Option<(Vec<String>, String)> {
+    match source {
+        "flatpak" => flatpak_remove(env, entry),
+        "repo" => repo_remove(env, entry),
+        _ => {
+            let flatpak_owns = entry
+                .flatpak
+                .as_ref()
+                .map(|f| installed.contains(&f.to_lowercase()))
+                .unwrap_or(false);
+            if flatpak_owns {
+                flatpak_remove(env, entry)
+            } else {
+                repo_remove(env, entry)
+            }
+        }
+    }
+}
+
+/// The shell steps that make Flatpak usable: install it if needed, then add Flathub.
+fn flatpak_setup_script(env: &Environment) -> Option<String> {
+    let remote = format!(
+        "flatpak remote-add --if-not-exists --user flathub {}",
+        FLATHUB_REPO
+    );
+    if !env.flatpak {
+        let base = pm_install_argv(env)?;
+        Some(format!("{} flatpak && {}", base.join(" "), remote))
+    } else if !env.flatpak_remote {
+        Some(remote)
+    } else {
+        None
+    }
+}
+
+fn setup_flatpak_command(env: &Environment) -> Option<Vec<String>> {
+    let script = flatpak_setup_script(env)?;
+    if env.flatpak && !env.flatpak_remote {
+        // Adding a per-user remote needs no privileges at all.
+        return Some(script.split(' ').map(|s| s.to_string()).collect());
+    }
+    let mut argv = elevation_prefix(env)?;
+    argv.push("sh".into());
+    argv.push("-c".into());
+    argv.push(script);
+    Some(argv)
+}
+
+/// Runs an install command in a visible terminal window so the system can ask for a password.
+fn terminal_command(terminal: &str, command: &[String]) -> Vec<String> {
+    let script = format!(
+        "echo 'LuminaHub: working, type your password if asked.'; {}; code=$?; echo; \
+         if [ $code -eq 0 ]; then echo 'Finished - you can close this window.'; \
+         else echo \"Stopped (exit code $code).\"; fi; \
+         read -r -p 'Press Enter to close...' _",
+        command.join(" ")
+    );
+    let single = format!("bash -c {}", shell_quote(&script));
+    match terminal {
+        "gnome-terminal" | "ptyxis" | "kgx" => {
+            vec![terminal.into(), "--".into(), "bash".into(), "-c".into(), script]
+        }
+        "konsole" | "kitty" | "alacritty" | "wezterm" | "xterm" | "urxvt" | "x-terminal-emulator" => {
+            vec![terminal.into(), "-e".into(), "bash".into(), "-c".into(), script]
+        }
+        _ => vec![terminal.into(), "-e".into(), single],
+    }
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+fn launch_in_terminal(env: &Environment, command: Vec<String>) -> Option<String> {
+    let terminal = env.terminal.clone()?;
+    let argv = terminal_command(&terminal, &command);
+    match Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(_) => Some(terminal),
+        Err(_) => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Settings {
+    /// "auto" (distribution repository first), "repo" or "flatpak".
+    #[serde(default = "default_source_value")]
+    default_source: String,
+}
+
+fn default_source_value() -> String {
+    "auto".to_string()
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            default_source: default_source_value(),
+        }
+    }
+}
+
+fn settings_path() -> PathBuf {
+    PathBuf::from(home_dir()).join(".config/luminahub/settings.json")
+}
+
+fn load_settings() -> Settings {
+    std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_settings(settings: &Settings) -> Result<(), String> {
+    let path = settings_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Repositories
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+struct Repo {
+    id: String,
+    name: String,
+    url: String,
+    enabled: bool,
+    file: String,
+    line: usize,
+    end: usize,
+    kind: String,
+    can_toggle: bool,
+    can_remove: bool,
+    note: String,
+}
+
+fn read_dir_files(dir: &str, extensions: &[&str]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if extensions.iter().any(|x| *x == ext) {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Parses an INI-style .repo file (dnf, zypper).
+fn parse_ini_repos(text: &str, file: &str) -> Vec<Repo> {
+    let mut out: Vec<Repo> = Vec::new();
+    let mut current: Option<Repo> = None;
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
+            if let Some(repo) = current.take() {
+                out.push(repo);
+            }
+            current = Some(Repo {
+                id: line[1..line.len() - 1].trim().to_string(),
+                name: String::new(),
+                url: String::new(),
+                enabled: true,
+                file: file.to_string(),
+                line: index + 1,
+                end: index + 1,
+                kind: "ini".into(),
+                can_toggle: true,
+                can_remove: true,
+                note: String::new(),
+            });
+            continue;
+        }
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        let (key, value) = match line.split_once('=') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let value = value.trim().to_string();
+        if let Some(repo) = current.as_mut() {
+            match key.trim() {
+                "name" => repo.name = value,
+                "baseurl" | "metalink" | "mirrorlist" => {
+                    if repo.url.is_empty() {
+                        repo.url = value;
+                    }
+                }
+                "enabled" => repo.enabled = value != "0" && !value.eq_ignore_ascii_case("false"),
+                _ => {}
+            }
+        }
+    }
+    if let Some(repo) = current.take() {
+        out.push(repo);
+    }
+    if out.len() > 1 {
+        for repo in out.iter_mut() {
+            repo.can_remove = false;
+            repo.note = "shares its file with other repositories".into();
+        }
+    }
+    out
+}
+
+fn parse_apt_repos(text: &str, file: &str) -> Vec<Repo> {
+    let mut out: Vec<Repo> = Vec::new();
+    if file.ends_with(".sources") {
+        let mut block: Vec<(usize, String)> = Vec::new();
+        for (index, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                if !block.is_empty() {
+                    push_deb822(&block, file, &mut out);
+                    block.clear();
+                }
+                continue;
+            }
+            block.push((index + 1, line.to_string()));
+        }
+        if !block.is_empty() {
+            push_deb822(&block, file, &mut out);
+        }
+        return out;
+    }
+
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        let (enabled, body) = if let Some(rest) = trimmed.strip_prefix('#') {
+            let rest = rest.trim_start();
+            if rest.starts_with("deb ") || rest.starts_with("deb-src ") {
+                (false, rest)
+            } else {
+                continue;
+            }
+        } else if trimmed.starts_with("deb ") || trimmed.starts_with("deb-src ") {
+            (true, trimmed)
+        } else {
+            continue;
+        };
+        let mut parts = body.split_whitespace();
+        parts.next();
+        let url = parts.next().unwrap_or("").to_string();
+        if url.is_empty() {
+            continue;
+        }
+        let suite = parts.next().unwrap_or("").to_string();
+        let components: Vec<&str> = parts.collect();
+        out.push(Repo {
+            id: format!("{} {}", url, suite).trim().to_string(),
+            name: format!("{} {}", suite, components.join(" ")).trim().to_string(),
+            url,
+            enabled,
+            file: file.to_string(),
+            line: index + 1,
+            end: index + 1,
+            kind: "apt".into(),
+            can_toggle: true,
+            can_remove: file != "/etc/apt/sources.list",
+            note: if file == "/etc/apt/sources.list" {
+                "the main sources.list is edited by hand or in your software settings".into()
+            } else {
+                String::new()
+            },
+        });
+    }
+    out
+}
+
+fn push_deb822(block: &[(usize, String)], file: &str, out: &mut Vec<Repo>) {
+    let mut uris = String::new();
+    let mut suites = String::new();
+    let mut components = String::new();
+    let mut enabled = true;
+    for (_, line) in block {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = trimmed.split_once(':') {
+            let value = value.trim().to_string();
+            match key.trim().to_ascii_lowercase().as_str() {
+                "uris" => uris = value,
+                "suites" => suites = value,
+                "components" => components = value,
+                "enabled" => enabled = !(value == "no" || value == "false" || value == "0"),
+                _ => {}
+            }
+        }
+    }
+    if uris.is_empty() {
+        return;
+    }
+    out.push(Repo {
+        id: format!("{} {}", uris, suites).trim().to_string(),
+        name: format!("{} {}", suites, components).trim().to_string(),
+        url: uris,
+        enabled,
+        file: file.to_string(),
+        line: block[0].0,
+        end: block[block.len() - 1].0,
+        kind: "deb822".into(),
+        can_toggle: true,
+        can_remove: file != "/etc/apt/sources.list",
+        note: if file == "/etc/apt/sources.list" {
+            "the main sources file is edited by hand or in your software settings".into()
+        } else {
+            String::new()
+        },
+    });
+}
+
+fn parse_pacman_repos(text: &str, file: &str) -> Vec<Repo> {
+    let mut out: Vec<Repo> = Vec::new();
+    let mut current: Option<(String, usize)> = None;
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() > 2 {
+            let id = trimmed[1..trimmed.len() - 1].trim().to_string();
+            current = if id == "options" { None } else { Some((id, index + 1)) };
+            continue;
+        }
+        if trimmed.starts_with('#') || trimmed.is_empty() {
+            continue;
+        }
+        if let Some((id, start)) = current.clone() {
+            if let Some(rest) = trimmed.strip_prefix("Server") {
+                let url = rest.trim_start_matches('=').trim().to_string();
+                out.push(Repo {
+                    id: id.clone(),
+                    name: id,
+                    url,
+                    enabled: true,
+                    file: file.to_string(),
+                    line: start,
+                    end: start,
+                    kind: "pacman".into(),
+                    can_toggle: false,
+                    can_remove: false,
+                    note: "edit /etc/pacman.conf to change this repository".into(),
+                });
+                current = None;
+            }
+        }
+    }
+    out
+}
+
+fn list_repos(env: &Environment) -> Vec<Repo> {
+    let mut out: Vec<Repo> = Vec::new();
+    match env.pm.as_str() {
+        "dnf" | "zypper" => {
+            let mut files: Vec<PathBuf> = Vec::new();
+            files.extend(read_dir_files("/etc/yum.repos.d", &["repo"]));
+            files.extend(read_dir_files("/etc/zypp/repos.d", &["repo"]));
+            files.sort();
+            for file in files {
+                if let Ok(text) = std::fs::read_to_string(&file) {
+                    out.extend(parse_ini_repos(&text, &file.display().to_string()));
+                }
+            }
+            for repo in out.iter_mut() {
+                if repo.file.ends_with("/redhat.repo") {
+                    repo.can_toggle = false;
+                    repo.can_remove = false;
+                    repo.note = "managed by Red Hat subscription-manager".into();
+                }
+            }
+        }
+        "apt" => {
+            let mut files: Vec<PathBuf> = Vec::new();
+            let main = PathBuf::from("/etc/apt/sources.list");
+            if main.exists() {
+                files.push(main);
+            }
+            files.extend(read_dir_files("/etc/apt/sources.list.d", &["list", "sources"]));
+            for file in files {
+                if let Ok(text) = std::fs::read_to_string(&file) {
+                    out.extend(parse_apt_repos(&text, &file.display().to_string()));
+                }
+            }
+        }
+        "pacman" => {
+            if let Ok(text) = std::fs::read_to_string("/etc/pacman.conf") {
+                out = parse_pacman_repos(&text, "/etc/pacman.conf");
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// A shell script that enables, disables or removes a repository, or a clear reason why it cannot.
+fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<String, String> {
+    let file = shell_quote(&repo.file);
+    let id = shell_quote(&repo.id);
+    match repo.kind.as_str() {
+        "ini" => match action {
+            "enable" | "disable" => {
+                if !repo.can_toggle {
+                    return Err(if repo.note.is_empty() {
+                        "This repository cannot be switched from LuminaHub.".into()
+                    } else {
+                        repo.note.clone()
+                    });
+                }
+                if env.pm == "zypper" {
+                    let flag = if action == "enable" { "-e" } else { "-d" };
+                    Ok(format!(
+                        "zypper --non-interactive modifyrepo {} {}",
+                        flag, id
+                    ))
+                } else {
+                    let value = if action == "enable" { "1" } else { "0" };
+                    let flag = if action == "enable" {
+                        "--set-enabled"
+                    } else {
+                        "--set-disabled"
+                    };
+                    Ok(format!(
+                        "dnf -q config-manager setopt {}.enabled={} >/dev/null 2>&1 || dnf -q config-manager {} {}",
+                        id, value, flag, id
+                    ))
+                }
+            }
+            "remove" => {
+                if !repo.can_remove {
+                    return Err(if repo.note.is_empty() {
+                        "LuminaHub cannot delete this repository automatically.".into()
+                    } else {
+                        format!("Cannot remove it: {}.", repo.note)
+                    });
+                }
+                Ok(format!("rm -f {}", file))
+            }
+            _ => Err("Unknown repository action".into()),
+        },
+        "deb822" => match action {
+            "enable" | "disable" => {
+                if !repo.can_toggle {
+                    return Err(if repo.note.is_empty() {
+                        "This repository cannot be switched from LuminaHub.".into()
+                    } else {
+                        repo.note.clone()
+                    });
+                }
+                let value = if action == "enable" { "yes" } else { "no" };
+                // Replace an existing Enabled: line inside the stanza, or add one to it.
+                Ok(format!(
+                    "if sed -n '{start},{end}p' {file} | grep -qi '^Enabled:'; then \
+                     sed -i '{start},{end}s/^Enabled:.*/Enabled: {value}/' {file}; \
+                     else sed -i '{end}s/^/Enabled: {value}\\n/' {file}; fi",
+                    start = repo.line,
+                    end = repo.end,
+                    file = file,
+                    value = value
+                ))
+            }
+            "remove" => {
+                if !repo.can_remove {
+                    return Err(if repo.note.is_empty() {
+                        "LuminaHub cannot delete this source automatically.".into()
+                    } else {
+                        format!("Cannot remove it: {}.", repo.note)
+                    });
+                }
+                if repo.line == repo.end {
+                    Ok(format!("sed -i '{}d' {}", repo.line, file))
+                } else {
+                    Ok(format!("sed -i '{},{}d' {}", repo.line, repo.end, file))
+                }
+            }
+            _ => Err("Unknown repository action".into()),
+        },
+        "apt" => match action {
+            "enable" => Ok(format!("sed -i '{}s|^#*deb |deb |' {}", repo.line, file)),
+            "disable" => Ok(format!("sed -i '{}s|^deb |#deb |' {}", repo.line, file)),
+            "remove" => {
+                if !repo.can_remove {
+                    return Err(if repo.note.is_empty() {
+                        "LuminaHub cannot delete this repository automatically.".into()
+                    } else {
+                        format!("Cannot remove it: {}.", repo.note)
+                    });
+                }
+                Ok(format!("sed -i '{}d' {}", repo.line, file))
+            }
+            _ => Err("Unknown repository action".into()),
+        },
+        _ => Err(if repo.note.is_empty() {
+            "This repository can only be changed by editing its configuration file.".into()
+        } else {
+            repo.note.clone()
+        }),
+    }
+}
+
+fn slugify(value: &str) -> String {
+    let mut out = String::new();
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if (ch == ' ' || ch == '-' || ch == '_' || ch == '.') && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn safe_field(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || " ._:/@+=~-[]".contains(c))
+}
+
+/// Writes a new repository configuration file (and the signing key, when given).
+fn repo_add_script(
+    env: &Environment,
+    name: &str,
+    url: &str,
+    key: &str,
+    suite: &str,
+    components: &str,
+) -> Result<(String, String), String> {
+    let name = name.trim();
+    let url = url.trim();
+    let key = key.trim();
+    let suite = suite.trim();
+    let components = components.trim();
+    if name.is_empty() {
+        return Err("Give the repository a name.".into());
+    }
+    if url.is_empty() {
+        return Err("The repository address is missing.".into());
+    }
+    if !(url.starts_with("http://")
+        || url.starts_with("https://")
+        || url.starts_with("ftp://")
+        || url.starts_with("file:/")
+        || url.starts_with("mirrorlist=")
+        || url.starts_with("metalink="))
+    {
+        return Err("The address must start with http:// or https://.".into());
+    }
+    if !safe_field(name) || !safe_field(url) || !safe_field(key) {
+        return Err("Use plain letters, numbers and punctuation in the fields.".into());
+    }
+    let slug = slugify(name);
+    if slug.is_empty() {
+        return Err("Give the repository a name with letters or numbers.".into());
+    }
+
+    match env.pm.as_str() {
+        "dnf" | "zypper" => {
+            let mut lines: Vec<String> = vec![format!("[{}]", slug), format!("name={}", name)];
+            if let Some(mirrorlist) = url.strip_prefix("mirrorlist=") {
+                lines.push(format!("mirrorlist={}", mirrorlist));
+            } else if let Some(metalink) = url.strip_prefix("metalink=") {
+                lines.push(format!("metalink={}", metalink));
+            } else {
+                lines.push(format!("baseurl={}", url));
+            }
+            lines.push("enabled=1".into());
+            lines.push("skip_if_unavailable=True".into());
+            if key.is_empty() {
+                lines.push("gpgcheck=0".into());
+            } else {
+                lines.push("gpgcheck=1".into());
+                lines.push(format!("gpgkey={}", key));
+            }
+            let path = format!("/etc/yum.repos.d/luminahub-{}.repo", slug);
+            let quoted: Vec<String> = lines.iter().map(|l| shell_quote(l)).collect();
+            let script = format!(
+                "printf '%s\\n' {} > {} && echo 'Repository {} is ready.'",
+                quoted.join(" "),
+                shell_quote(&path),
+                name
+            );
+            Ok((script, path))
+        }
+        "apt" => {
+            if suite.is_empty() {
+                return Err(
+                    "For APT, also give the distribution (for example stable, bookworm or noble)."
+                        .into(),
+                );
+            }
+            if !safe_field(suite) || !safe_field(components) {
+                return Err("Use plain letters, numbers and punctuation in the fields.".into());
+            }
+            let path = format!("/etc/apt/sources.list.d/luminahub-{}.list", slug);
+            let keyring = format!("/etc/apt/keyrings/luminahub-{}.gpg", slug);
+            let mut script = String::from("mkdir -p /etc/apt/keyrings && ");
+            let mut option = String::new();
+            if !key.is_empty() {
+                if !key.starts_with("http://") && !key.starts_with("https://") {
+                    return Err("The signing key must be an http:// or https:// address.".into());
+                }
+                script.push_str(&format!(
+                    "curl -fsSL {} | gpg --dearmor -o {} && ",
+                    shell_quote(key),
+                    shell_quote(&keyring)
+                ));
+                option = format!("[signed-by={}] ", keyring);
+            }
+            let line = format!(
+                "deb {}{} {} {}",
+                option,
+                url,
+                suite,
+                components
+            );
+            script.push_str(&format!(
+                "printf '%s\\n' {} > {} && apt-get update -q && echo 'Repository {} is ready.'",
+                shell_quote(line.trim()),
+                shell_quote(&path),
+                name
+            ));
+            Ok((script, path))
+        }
+        _ => Err(format!(
+            "Adding a repository automatically is not supported on {} yet. Add this to your package manager's configuration by hand:",
+            env.pm_label
+        )),
+    }
+}
+
+fn privileged_result(
+    state: &Arc<State>,
+    env: &Environment,
+    script: String,
+    label: &str,
+    action: &str,
+) -> serde_json::Value {
+    let mut argv: Vec<String> = match elevation_prefix(env) {
+        Some(prefix) => prefix,
+        None => vec!["sudo".to_string()],
+    };
+    argv.push("sh".into());
+    argv.push("-c".into());
+    argv.push(script.clone());
+    let manual = format!("sudo sh -c {}", shell_quote(&script));
+    if elevation(env).is_some() {
+        let job = start_job(&state.jobs, "__repo", action, argv, label.to_string());
+        return serde_json::json!({"state": "job", "job": job});
+    }
+    if env.terminal.is_some() {
+        if let Some(terminal) = launch_in_terminal(env, argv) {
+            return serde_json::json!({"state": "terminal", "terminal": terminal, "command": manual});
+        }
+    }
+    serde_json::json!({"state": "manual", "command": manual})
+}
+
+// ---------------------------------------------------------------------------------------------
+// Repository package search
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+struct RepoPackage {
+    name: String,
+    version: String,
+    summary: String,
+    repo: String,
+    installed: bool,
+}
+
+fn search_argv(env: &Environment, query: &str) -> Option<Vec<String>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return None;
+    }
+    Some(match env.pm.as_str() {
+        "dnf" => vec![
+            "dnf".into(),
+            "-q".into(),
+            "--color=never".into(),
+            "search".into(),
+            query.into(),
+        ],
+        "zypper" => vec![
+            "zypper".into(),
+            "--non-interactive".into(),
+            "--no-color".into(),
+            "search".into(),
+            "-s".into(),
+            query.into(),
+        ],
+        "apt" => vec![
+            "apt-cache".into(),
+            "search".into(),
+            "--names-only".into(),
+            query.into(),
+        ],
+        "pacman" => vec!["pacman".into(), "-Ss".into(), query.into()],
+        "apk" => vec!["apk".into(), "search".into(), "-v".into(), query.into()],
+        _ => return None,
+    })
+}
+
+fn run_timeout(prog: &str, args: Vec<String>, seconds: u64) -> Option<(bool, String)> {
+    let (tx, rx) = mpsc::channel();
+    let prog = prog.to_string();
+    std::thread::spawn(move || {
+        let output = Command::new(&prog)
+            .args(&args)
+            .stdin(Stdio::null())
+            .output();
+        let value = output.ok().map(|o| {
+            (
+                o.status.success(),
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                ),
+            )
+        });
+        let _ = tx.send(value);
+    });
+    match rx.recv_timeout(Duration::from_secs(seconds)) {
+        Ok(value) => value,
+        Err(_) => None,
+    }
+}
+
+fn parse_search_output(pm: &str, text: &str) -> Vec<RepoPackage> {
+    let mut out: Vec<RepoPackage> = Vec::new();
+    match pm {
+        "dnf" => {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('=') {
+                    continue;
+                }
+                let split = line.split_once(" : ").or_else(|| line.split_once(':'));
+                if let Some((left, right)) = split {
+                    let left = left.trim();
+                    let right = right.trim();
+                    if left.is_empty() || left.contains(' ') || !left.contains('.') {
+                        continue;
+                    }
+                    let name = left.split('.').next().unwrap_or(left).to_string();
+                    out.push(RepoPackage {
+                        name,
+                        version: String::new(),
+                        summary: right.trim().to_string(),
+                        repo: String::new(),
+                        installed: false,
+                    });
+                } else if line.contains('|') {
+                    let parts: Vec<&str> = line.split('|').map(|p| p.trim()).collect();
+                    if parts.len() >= 3 && !parts[0].is_empty() {
+                        out.push(RepoPackage {
+                            name: parts[0].to_string(),
+                            version: parts.get(2).unwrap_or(&"").to_string(),
+                            summary: parts.get(1).unwrap_or(&"").to_string(),
+                            repo: parts.get(3).unwrap_or(&"").to_string(),
+                            installed: false,
+                        });
+                    }
+                }
+            }
+        }
+        "zypper" => {
+            for line in text.lines() {
+                if !line.contains('|') {
+                    continue;
+                }
+                let parts: Vec<&str> = line.split('|').map(|p| p.trim()).collect();
+                if parts.len() < 6 {
+                    continue;
+                }
+                let name = parts[1].to_string();
+                if name.is_empty() || name == "Name" {
+                    continue;
+                }
+                out.push(RepoPackage {
+                    name,
+                    version: parts[3].to_string(),
+                    summary: String::new(),
+                    repo: parts[5].to_string(),
+                    installed: false,
+                });
+            }
+        }
+        "apt" => {
+            for line in text.lines() {
+                let line = line.trim();
+                if let Some((name, summary)) = line.split_once(" - ") {
+                    let name = name.split('/').next().unwrap_or(name).trim().to_string();
+                    if name.is_empty() || name.contains(' ') {
+                        continue;
+                    }
+                    out.push(RepoPackage {
+                        name,
+                        version: String::new(),
+                        summary: summary.trim().to_string(),
+                        repo: String::new(),
+                        installed: false,
+                    });
+                }
+            }
+        }
+        "pacman" => {
+            let mut pending: Option<RepoPackage> = None;
+            for line in text.lines() {
+                if line.starts_with(' ') || line.starts_with('\t') {
+                    if let Some(mut pkg) = pending.take() {
+                        pkg.summary = line.trim().to_string();
+                        out.push(pkg);
+                    }
+                    continue;
+                }
+                let head = line.split(" [installed").next().unwrap_or(line);
+                let mut words = head.split_whitespace();
+                let full = words.next().unwrap_or("");
+                let version = words.next().unwrap_or("").to_string();
+                if full.is_empty() {
+                    continue;
+                }
+                let (repo, name) = match full.split_once('/') {
+                    Some((repo, name)) => (repo.to_string(), name.to_string()),
+                    None => (String::new(), full.to_string()),
+                };
+                pending = Some(RepoPackage {
+                    name,
+                    version,
+                    summary: String::new(),
+                    repo,
+                    installed: false,
+                });
+            }
+            if let Some(pkg) = pending.take() {
+                out.push(pkg);
+            }
+        }
+        "apk" => {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.contains(' ') {
+                    continue;
+                }
+                out.push(RepoPackage {
+                    name: line.to_string(),
+                    version: String::new(),
+                    summary: String::new(),
+                    repo: String::new(),
+                    installed: false,
+                });
+            }
+        }
+        _ => {}
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    out.retain(|pkg| !pkg.name.is_empty() && seen.insert(pkg.name.to_lowercase()));
+    out.truncate(40);
+    out
+}
+
+fn search_repos(env: &Environment, query: &str, installed: &HashSet<String>) -> serde_json::Value {
+    let started = Instant::now();
+    let Some(argv) = search_argv(env, query) else {
+        return serde_json::json!({
+            "q": query,
+            "packages": [],
+            "elapsed_ms": 0,
+            "error": "This system has no supported package manager to search.",
+        });
+    };
+    match run_timeout(&argv[0], argv[1..].to_vec(), 30) {
+        Some((ok, text)) => {
+            let mut packages = parse_search_output(&env.pm, &text);
+            for pkg in packages.iter_mut() {
+                if pkg.repo.is_empty() {
+                    pkg.repo = env.pm_label.clone();
+                }
+                pkg.installed = installed.contains(&pkg.name.to_lowercase());
+            }
+            let needle = query.trim().to_lowercase();
+            packages.sort_by_key(|pkg| {
+                let name = pkg.name.to_lowercase();
+                if name == needle {
+                    0
+                } else if name.starts_with(&needle) {
+                    1
+                } else if name.contains(&needle) {
+                    2
+                } else {
+                    3
+                }
+            });
+            let error = if !ok {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    format!("{} search failed. Check the repository lists.", env.pm_label)
+                } else {
+                    trimmed.chars().take(400).collect::<String>()
+                }
+            } else {
+                String::new()
+            };
+            serde_json::json!({
+                "q": query,
+                "packages": packages,
+                "elapsed_ms": started.elapsed().as_millis() as u64,
+                "error": if error.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(error) },
+            })
+        }
+        None => serde_json::json!({
+            "q": query,
+            "packages": [],
+            "elapsed_ms": started.elapsed().as_millis() as u64,
+            "error": format!(
+                "{} did not answer within 30 seconds. Its package lists may still be downloading; try again in a moment.",
+                env.pm_label
+            ),
+        }),
+    }
+}
+
+/// Turns NEVRA (`name-version-release.arch`) into just the package name.
+fn package_name_from_nevra(value: &str) -> String {
+    let mut text = value.trim();
+    if let Some((epoch, rest)) = text.split_once(':') {
+        if epoch.chars().all(|c| c.is_ascii_digit()) && !rest.is_empty() {
+            text = rest;
+        }
+    }
+    for arch in [
+        ".x86_64", ".noarch", ".aarch64", ".i686", ".i386", ".src", ".ppc64le", ".s390x",
+        ".armv7hl",
+    ] {
+        if let Some(stripped) = text.strip_suffix(arch) {
+            text = stripped;
+            break;
+        }
+    }
+    let parts: Vec<&str> = text.split('-').collect();
+    if parts.len() >= 3 {
+        parts[..parts.len() - 2].join("-")
+    } else {
+        text.to_string()
+    }
+}
+
+fn parse_deps_output(pm: &str, text: &str, package: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let self_name = package.to_lowercase();
+    let push = |value: &str, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        let cleaned = value.trim().trim_matches(|c| c == '<' || c == '>' || c == ',');
+        if cleaned.is_empty() || cleaned.contains(' ') {
+            return;
+        }
+        let lower = cleaned.to_lowercase();
+        if lower == self_name || seen.contains(&lower) {
+            return;
+        }
+        seen.insert(lower);
+        out.push(cleaned.to_string());
+    };
+
+    match pm {
+        "dnf" => {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with("Last metadata") || line.starts_with('$') {
+                    continue;
+                }
+                push(&package_name_from_nevra(line), &mut out, &mut seen);
+            }
+        }
+        "apt" => {
+            for line in text.lines() {
+                let line = line.trim().trim_start_matches('|').trim();
+                if let Some(rest) = line.strip_prefix("Depends:") {
+                    let name = rest.trim().trim_end_matches(|c| c == ')');
+                    let name = name.split(' ').next().unwrap_or(name);
+                    push(name, &mut out, &mut seen);
+                }
+            }
+        }
+        "pacman" => {
+            for line in text.lines() {
+                if let Some((key, value)) = line.split_once(':') {
+                    if key.trim() == "Depends On" {
+                        for part in value.split_whitespace() {
+                            push(part, &mut out, &mut seen);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out.truncate(80);
+    out
+}
+
+fn deps_argv(env: &Environment, name: &str) -> Option<Vec<String>> {
+    Some(match env.pm.as_str() {
+        "dnf" => vec![
+            "sh".into(),
+            "-c".into(),
+            format!(
+                "dnf -q --color=never repoquery --requires --resolve --qf '%{{name}}' {} 2>/dev/null || dnf -q --color=never repoquery --requires --resolve {}",
+                shell_quote(name),
+                shell_quote(name)
+            ),
+        ],
+        "apt" => vec![
+            "apt-cache".into(),
+            "depends".into(),
+            "--recurse".into(),
+            "--no-recommends".into(),
+            "--no-suggests".into(),
+            "--no-conflicts".into(),
+            "--no-breaks".into(),
+            "--no-replaces".into(),
+            "--no-enhances".into(),
+            name.into(),
+        ],
+        "pacman" => vec!["pacman".into(), "-Si".into(), name.into()],
+        _ => return None,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+struct UpdateItem {
+    name: String,
+    current: String,
+    version: String,
+    source: String,
+    /// "repo" for the distribution's packages, "flatpak" for Flathub apps.
+    kind: String,
+}
+
+/// The package manager command that lists pending updates.
+fn updates_argv(env: &Environment) -> Option<Vec<String>> {
+    Some(match env.pm.as_str() {
+        "dnf" => vec![
+            "sh".into(),
+            "-c".into(),
+            // Tab-separated repoquery first (stable, one line per package); the plain
+            // `check-update` columns only when that query is not available.
+            "out=$(dnf -q --color=never repoquery --upgrades --qf '%{name}\t%{version}-%{release}\t%{repoid}' 2>/dev/null); \
+             if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; else dnf -q --color=never check-update 2>/dev/null; fi"
+                .into(),
+        ],
+        "zypper" => vec![
+            "zypper".into(),
+            "--non-interactive".into(),
+            "--no-color".into(),
+            "list-updates".into(),
+        ],
+        "apt" => vec![
+            "apt-get".into(),
+            "-s".into(),
+            "-o".into(),
+            "Debug::NoLocking=true".into(),
+            "upgrade".into(),
+        ],
+        "pacman" => vec!["pacman".into(), "-Qu".into()],
+        _ => return None,
+    })
+}
+
+/// Reads whatever the package manager above printed. Tolerant on purpose: every one of them
+/// formats its update list slightly differently.
+fn parse_updates_output(pm: &str, text: &str) -> Vec<UpdateItem> {
+    let mut out: Vec<UpdateItem> = Vec::new();
+    let repo = || "repo".to_string();
+
+    match pm {
+        "dnf" => {
+            if text.contains('\t') {
+                for line in text.lines() {
+                    let parts: Vec<&str> = line.split('\t').map(|p| p.trim()).collect();
+                    if parts.len() < 2 || parts[0].is_empty() || parts[0].contains(' ') {
+                        continue;
+                    }
+                    out.push(UpdateItem {
+                        name: parts[0].to_string(),
+                        current: String::new(),
+                        version: parts[1].to_string(),
+                        source: parts.get(2).unwrap_or(&"").to_string(),
+                        kind: repo(),
+                    });
+                }
+            } else {
+                // `check-update` columns; a long name wraps, leaving version and repository
+                // alone on the next line.
+                let mut pending: Option<String> = None;
+                for line in text.lines() {
+                    let line = line.trim();
+                    if line.is_empty()
+                        || line.starts_with("Last metadata")
+                        || line.starts_with("Obsoleting")
+                        || line.starts_with("Security:")
+                        || line.starts_with("WARNING")
+                        || line.starts_with("Dependencies resolved")
+                        || line.starts_with('=')
+                    {
+                        continue;
+                    }
+                    let tokens: Vec<&str> = line.split_whitespace().collect();
+                    if tokens.len() == 1 {
+                        if tokens[0].contains('.') {
+                            pending = Some(tokens[0].to_string());
+                        }
+                        continue;
+                    }
+                    let (full, version, repository) = match pending.take() {
+                        Some(name) => (
+                            name,
+                            tokens[0].to_string(),
+                            tokens.get(1).unwrap_or(&"").to_string(),
+                        ),
+                        None => (
+                            tokens[0].to_string(),
+                            tokens[1].to_string(),
+                            tokens.get(2).unwrap_or(&"").to_string(),
+                        ),
+                    };
+                    if !full.contains('.') || version.is_empty() {
+                        continue;
+                    }
+                    out.push(UpdateItem {
+                        name: full.split('.').next().unwrap_or(&full).to_string(),
+                        current: String::new(),
+                        version,
+                        source: repository,
+                        kind: repo(),
+                    });
+                }
+            }
+        }
+        "zypper" => {
+            for line in text.lines() {
+                if !line.contains('|') {
+                    continue;
+                }
+                let parts: Vec<&str> = line.split('|').map(|p| p.trim()).collect();
+                if parts.len() < 6 || parts[2].is_empty() || parts[2] == "Name" {
+                    continue;
+                }
+                if parts[2].chars().all(|c| c == '-' || c == '+') {
+                    continue;
+                }
+                out.push(UpdateItem {
+                    name: parts[2].to_string(),
+                    current: parts[3].to_string(),
+                    version: parts[4].to_string(),
+                    source: parts[1].to_string(),
+                    kind: repo(),
+                });
+            }
+        }
+        "apt" => {
+            for line in text.lines() {
+                let line = line.trim();
+                let Some(rest) = line.strip_prefix("Inst ") else {
+                    continue;
+                };
+                let name = rest.split_whitespace().next().unwrap_or("").to_string();
+                if name.is_empty() {
+                    continue;
+                }
+                let current = rest
+                    .split_once('[')
+                    .and_then(|(_, tail)| tail.split_once(']'))
+                    .map(|(version, _)| version.trim().to_string())
+                    .unwrap_or_default();
+                let version = rest
+                    .split_once('(')
+                    .and_then(|(_, tail)| tail.split_once(' '))
+                    .map(|(version, _)| version.trim().to_string())
+                    .unwrap_or_default();
+                out.push(UpdateItem {
+                    name,
+                    current,
+                    version,
+                    source: String::new(),
+                    kind: repo(),
+                });
+            }
+        }
+        "pacman" => {
+            for line in text.lines() {
+                let tokens: Vec<&str> = line.split_whitespace().collect();
+                if tokens.len() < 4 || tokens[2] != "->" {
+                    continue;
+                }
+                out.push(UpdateItem {
+                    name: tokens[0].to_string(),
+                    current: tokens[1].to_string(),
+                    version: tokens[3].to_string(),
+                    source: String::new(),
+                    kind: repo(),
+                });
+            }
+        }
+        _ => {}
+    }
+
+    out
+}
+
+/// Installed versions for the packages that are about to be upgraded, in one command.
+fn installed_versions(env: &Environment, names: &[String]) -> HashMap<String, String> {
+    let mut map: HashMap<String, String> = HashMap::new();
+    if names.is_empty() {
+        return map;
+    }
+    let (prog, mut args) = match env.pm.as_str() {
+        "dnf" | "zypper" => (
+            "rpm",
+            vec![
+                "-q".to_string(),
+                "--qf".to_string(),
+                "%{NAME}\t%{VERSION}-%{RELEASE}\n".to_string(),
+            ],
+        ),
+        "apt" => (
+            "dpkg-query",
+            vec![
+                "-W".to_string(),
+                "-f".to_string(),
+                "${Package}\t${Version}\n".to_string(),
+            ],
+        ),
+        _ => return map,
+    };
+    args.extend(names.iter().cloned());
+    if let Some((_ok, text)) = run_timeout(prog, args, 20) {
+        for line in text.lines() {
+            if let Some((name, version)) = line.split_once('\t') {
+                let name = name.trim();
+                if !name.is_empty() {
+                    map.insert(name.to_lowercase(), version.trim().to_string());
+                }
+            }
+        }
+    }
+    map
+}
+
+fn flatpak_updates(env: &Environment) -> Vec<UpdateItem> {
+    if !env.flatpak {
+        return Vec::new();
+    }
+    let installed: HashMap<String, String> = run_timeout(
+        "flatpak",
+        vec![
+            "list".into(),
+            "--app".into(),
+            "--columns=application,version".into(),
+        ],
+        20,
+    )
+    .map(|(_ok, text)| {
+        text.lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(id, version)| (id.trim().to_lowercase(), version.trim().to_string()))
+            .collect()
+    })
+    .unwrap_or_default();
+
+    let text = run_timeout(
+        "flatpak",
+        vec![
+            "remote-ls".into(),
+            "--updates".into(),
+            "--columns=application,version".into(),
+        ],
+        30,
+    )
+    .map(|(_ok, text)| text)
+    .unwrap_or_default();
+
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split('\t').map(|p| p.trim()).collect();
+        let id = parts[0];
+        if id.is_empty() || !id.contains('.') || id.eq_ignore_ascii_case("Application") {
+            continue;
+        }
+        out.push(UpdateItem {
+            name: id.to_string(),
+            current: installed.get(&id.to_lowercase()).cloned().unwrap_or_default(),
+            version: parts.get(1).unwrap_or(&"").to_string(),
+            source: "Flathub".into(),
+            kind: "flatpak".into(),
+        });
+    }
+    out
+}
+
+/// Everything that can be updated right now, from the distribution and from Flatpak.
+fn check_updates(env: &Environment) -> (Vec<UpdateItem>, String) {
+    let mut items: Vec<UpdateItem> = Vec::new();
+    let mut error = String::new();
+
+    match updates_argv(env) {
+        Some(argv) => match run_timeout(&argv[0], argv[1..].to_vec(), 45) {
+            Some((_ok, text)) => items = parse_updates_output(&env.pm, &text),
+            None => {
+                error = format!(
+                    "{} took too long to answer. Try again in a moment.",
+                    env.pm_label
+                )
+            }
+        },
+        None => {
+            error = "No supported package manager was found, so only Flatpak can be checked."
+                .to_string()
+        }
+    }
+
+    let needed: Vec<String> = items
+        .iter()
+        .filter(|item| item.current.is_empty())
+        .map(|item| item.name.clone())
+        .collect();
+    let current = installed_versions(env, &needed);
+    for item in items.iter_mut() {
+        if item.current.is_empty() {
+            if let Some(version) = current.get(&item.name.to_lowercase()) {
+                item.current = version.clone();
+            }
+        }
+    }
+
+    items.extend(flatpak_updates(env));
+    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    items.retain(|item| seen.insert((item.kind.clone(), item.name.to_lowercase())));
+
+    (items, error)
+}
+
+/// The upgrade command without any password prefix, so the caller can run it directly or hand it
+/// to a terminal. An empty name updates everything.
+fn upgrade_parts(env: &Environment, name: &str, kind: &str) -> Option<(Vec<String>, String)> {
+    if kind == "flatpak" {
+        if !env.flatpak {
+            return None;
+        }
+        let mut argv: Vec<String> = vec![
+            "flatpak".into(),
+            "update".into(),
+            "-y".into(),
+            "--noninteractive".into(),
+            "--user".into(),
+        ];
+        if !name.is_empty() {
+            argv.push(name.to_string());
+        }
+        return Some((argv, "Flatpak".into()));
+    }
+
+    let mut parts: Vec<String> = match env.pm.as_str() {
+        "dnf" => vec!["dnf".into(), "upgrade".into(), "-y".into()],
+        "zypper" => vec![
+            "zypper".into(),
+            "--non-interactive".into(),
+            "update".into(),
+        ],
+        "apt" => {
+            if name.is_empty() {
+                vec!["apt-get".into(), "upgrade".into(), "-y".into()]
+            } else {
+                vec![
+                    "apt-get".into(),
+                    "install".into(),
+                    "-y".into(),
+                    "--only-upgrade".into(),
+                    name.into(),
+                ]
+            }
+        }
+        "pacman" => {
+            if name.is_empty() {
+                vec!["pacman".into(), "-Syu".into(), "--noconfirm".into()]
+            } else {
+                vec![
+                    "pacman".into(),
+                    "-S".into(),
+                    "--noconfirm".into(),
+                    name.into(),
+                ]
+            }
+        }
+        _ => return None,
+    };
+    if !name.is_empty() && (env.pm == "dnf" || env.pm == "zypper") {
+        parts.push(name.to_string());
+    }
+    Some((parts, env.pm_label.clone()))
+}
+
+fn query_param(url: &str, key: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if name == key {
+            return Some(percent_decode(value));
+        }
+    }
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            b'%' if index + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+                if let Ok(value) = u8::from_str_radix(hex, 16) {
+                    out.push(value);
+                    index += 3;
+                } else {
+                    out.push(bytes[index]);
+                    index += 1;
+                }
+            }
+            other => {
+                out.push(other);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn valid_package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() < 200
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+:-@".contains(c))
+}
+
+// ---------------------------------------------------------------------------------------------
+// HTTP
+// ---------------------------------------------------------------------------------------------
+
+struct State {
+    env: Mutex<Environment>,
+    catalog: Vec<Entry>,
+    jobs: Jobs,
+    installed: Mutex<Option<Cache>>,
+    search_cache: Mutex<HashMap<String, (Instant, serde_json::Value)>>,
+    updates_cache: Mutex<Option<(Instant, serde_json::Value)>>,
+    started: Instant,
+}
+
+impl State {
+    fn env(&self) -> Environment {
+        self.env.lock().unwrap().clone()
+    }
+
+    fn refresh_env(&self) {
+        *self.env.lock().unwrap() = detect_env();
+        self.installed_now();
+    }
+
+    fn installed(&self) -> HashSet<String> {
+        let env = self.env();
+        let mut guard = self.installed.lock().unwrap();
+        if let Some(cache) = guard.as_ref() {
+            if cache.at.elapsed() < Duration::from_secs(4) {
+                return cache.set.clone();
+            }
+        }
+        let set = collect_installed(&env);
+        *guard = Some(Cache {
+            at: Instant::now(),
+            set: set.clone(),
+        });
+        set
+    }
+
+    fn installed_now(&self) {
+        *self.installed.lock().unwrap() = None;
+    }
+
+    fn updates_now(&self) {
+        *self.updates_cache.lock().unwrap() = None;
+    }
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).unwrap()
+}
+
+fn respond_json(code: u16, value: serde_json::Value) -> Response<std::io::Cursor<Vec<u8>>> {
+    let body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec());
+    Response::from_data(body)
+        .with_status_code(code)
+        .with_header(header("Content-Type", "application/json; charset=utf-8"))
+        .with_header(header("Cache-Control", "no-store"))
+}
+
+fn respond_text(ctype: &str, body: &'static str) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(body.as_bytes().to_vec())
+        .with_header(header("Content-Type", ctype))
+        .with_header(header("Cache-Control", "no-cache"))
+}
+
+/// Every place an app can be installed from, with an honest reason when a source cannot be used.
+fn app_sources(env: &Environment, entry: &Entry, installed: &HashSet<String>) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    let auto = elevation(env).is_some();
+
+    let native = entry.pkgs.for_pm(&env.pm).cloned();
+    let native_installed = native
+        .as_ref()
+        .map(|p| installed.contains(&p.to_lowercase()))
+        .unwrap_or(false);
+    let repo_base = pm_install_argv(env);
+    let repo_command = match (native.as_ref(), repo_base.as_ref()) {
+        (Some(pkg), Some(base)) => Some(manual_command(env, base, pkg)),
+        _ => None,
+    };
+    let repo_reason = if native.is_some() {
+        String::new()
+    } else if env.pm == "unknown" {
+        "No supported package manager was found".to_string()
+    } else {
+        format!("Not packaged for {} here - use Flatpak", env.pm_label)
+    };
+    out.push(serde_json::json!({
+        "id": "repo",
+        "label": format!("{} repository", env.pm_label),
+        "short": env.pm_label,
+        "detail": native.clone().unwrap_or_default(),
+        "available": native.is_some(),
+        "installed": native_installed,
+        "needs_password": native.is_some() && !auto,
+        "command": repo_command,
+        "reason": repo_reason,
+    }));
+
+    let fp = entry.flatpak.clone();
+    let fp_installed = fp
+        .as_ref()
+        .map(|f| installed.contains(&f.to_lowercase()))
+        .unwrap_or(false);
+    let fp_available = flatpak_ready(env) && fp.is_some();
+    let fp_reason = if fp.is_none() {
+        "No Flatpak build for this app".to_string()
+    } else if !env.flatpak {
+        "Flatpak is not installed yet - LuminaHub can set it up".to_string()
+    } else if !env.flatpak_remote {
+        "Flathub is not set up yet - LuminaHub can add it".to_string()
+    } else {
+        String::new()
+    };
+    out.push(serde_json::json!({
+        "id": "flatpak",
+        "label": "Flatpak",
+        "short": "Flatpak",
+        "detail": fp.clone().unwrap_or_default(),
+        "available": fp_available,
+        "installed": fp_installed,
+        "needs_password": false,
+        "command": fp.as_ref().map(|id| format!("flatpak install -y --user flathub {}", id)),
+        "reason": fp_reason,
+        // Only offered when LuminaHub can really do it: itself, or in a terminal window.
+        "setup": fp.is_some()
+            && !flatpak_ready(env)
+            && (setup_flatpak_command(env).is_some() || env.terminal.is_some()),
+    }));
+
+    out
+}
+
+fn response_for_app(entry: &Entry, installed: &HashSet<String>, env: &Environment) -> serde_json::Value {
+    let sources = app_sources(env, entry, installed);
+    let any_installed = sources
+        .iter()
+        .any(|s| s["installed"].as_bool().unwrap_or(false));
+    let available: Vec<String> = sources
+        .iter()
+        .filter(|s| s["available"].as_bool().unwrap_or(false))
+        .map(|s| s["short"].as_str().unwrap_or("").to_string())
+        .collect();
+    let default_source = sources
+        .iter()
+        .find(|s| s["available"].as_bool().unwrap_or(false))
+        .and_then(|s| s["id"].as_str())
+        .unwrap_or("")
+        .to_string();
+
+    serde_json::json!({
+        "id": entry.id,
+        "name": entry.name,
+        "tagline": entry.tagline,
+        "description": entry.description,
+        "category": entry.category,
+        "color": entry.color,
+        "glyph": entry.glyph.clone().unwrap_or_else(|| entry.name.chars().take(1).collect()),
+        "featured": entry.featured,
+        "homepage": entry.homepage,
+        "source": if available.is_empty() {
+            "Unavailable".to_string()
+        } else {
+            available.join(" · ")
+        },
+        "sources": sources,
+        "default_source": default_source,
+        "available": !available.is_empty(),
+        "installed": any_installed,
+        "can_remove": any_installed,
+    })
+}
+
+fn body_json(request: &mut tiny_http::Request) -> serde_json::Value {
+    let mut body = String::new();
+    let _ = request.as_reader().read_to_string(&mut body);
+    serde_json::from_str(&body).unwrap_or(serde_json::Value::Null)
+}
+
+fn handle(state: Arc<State>, mut request: tiny_http::Request) {
+    let url = request.url().to_string();
+    let path = url.split('?').next().unwrap_or("/").to_string();
+    let method = request.method().clone();
+
+    match (&method, path.as_str()) {
+        (Method::Get, "/") | (Method::Get, "/index.html") => {
+            let _ = request.respond(respond_text("text/html; charset=utf-8", INDEX_HTML));
+        }
+        (Method::Get, "/style.css") => {
+            let _ = request.respond(respond_text("text/css; charset=utf-8", STYLE_CSS));
+        }
+        (Method::Get, "/app.js") => {
+            let _ = request.respond(respond_text("application/javascript; charset=utf-8", APP_JS));
+        }
+        (Method::Get, "/api/ping") => {
+            let _ = request.respond(respond_json(200, serde_json::json!({"ok": true})));
+        }
+        (Method::Get, "/api/store") => {
+            let env = state.env();
+            let installed = state.installed();
+            let apps: Vec<serde_json::Value> = state
+                .catalog
+                .iter()
+                .map(|e| response_for_app(e, &installed, &env))
+                .collect();
+            let mut categories: Vec<String> = state.catalog.iter().map(|e| e.category.clone()).collect();
+            categories.sort();
+            categories.dedup();
+            let _ = request.respond(respond_json(
+                200,
+                serde_json::json!({
+                    "env": env,
+                    "apps": apps,
+                    "categories": categories,
+                    "settings": load_settings(),
+                    "uptime": state.started.elapsed().as_secs(),
+                }),
+            ));
+        }
+        (Method::Get, p) if p.starts_with("/api/job/") => {
+            let id = &p["/api/job/".len()..];
+            let job = state.jobs.lock().unwrap().get(id).cloned();
+            if let Some(j) = &job {
+                // Installing Flatpak or changing repositories changes what this machine can offer.
+                if j.state == "done" {
+                    // Any finished install, removal or upgrade changes what is pending.
+                    state.updates_now();
+                    if j.action == "setup" || j.action == "repo" {
+                        state.refresh_env();
+                    }
+                }
+            }
+            match job {
+                Some(j) => {
+                    let _ = request.respond(respond_json(200, serde_json::json!(j)));
+                }
+                None => {
+                    let _ = request.respond(respond_json(404, serde_json::json!({"error": "no such job"})));
+                }
+            }
+        }
+        (Method::Get, "/api/jobs") => {
+            let jobs: Vec<Job> = state.jobs.lock().unwrap().values().cloned().collect();
+            let _ = request.respond(respond_json(200, serde_json::json!(jobs)));
+        }
+        (Method::Get, "/api/repos") => {
+            let env = state.env();
+            let repos = list_repos(&env);
+            let enabled = repos.iter().filter(|r| r.enabled).count();
+            let total = repos.len();
+            let _ = request.respond(respond_json(
+                200,
+                serde_json::json!({
+                    "env": env,
+                    "settings": load_settings(),
+                    "repos": repos,
+                    "enabled": enabled,
+                    "total": total,
+                }),
+            ));
+        }
+        (Method::Post, "/api/repos/action") => {
+            let body = body_json(&mut request);
+            let file = body.get("file").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let id = body.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let action = body
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let env = state.env();
+            let repo = list_repos(&env)
+                .into_iter()
+                .find(|r| r.file == file && r.id == id);
+            let Some(repo) = repo else {
+                let _ = request.respond(respond_json(
+                    404,
+                    serde_json::json!({"error": "That repository is no longer there. Reopen Settings."}),
+                ));
+                return;
+            };
+            match repo_action_script(&env, &repo, &action) {
+                Ok(script) => {
+                    let result = privileged_result(&state, &env, script, "Repositories", "repo");
+                    let _ = request.respond(respond_json(200, result));
+                }
+                Err(reason) => {
+                    let _ = request.respond(respond_json(409, serde_json::json!({"error": reason})));
+                }
+            }
+        }
+        (Method::Post, "/api/repos/add") => {
+            let body = body_json(&mut request);
+            let field = |name: &str| {
+                body.get(name)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let env = state.env();
+            match repo_add_script(
+                &env,
+                &field("name"),
+                &field("url"),
+                &field("key"),
+                &field("suite"),
+                &field("components"),
+            ) {
+                Ok((script, path)) => {
+                    let result = privileged_result(&state, &env, script, "Repositories", "repo");
+                    let _ = request.respond(respond_json(
+                        200,
+                        serde_json::json!({"path": path, "result": result}),
+                    ));
+                }
+                Err(reason) => {
+                    let _ = request.respond(respond_json(400, serde_json::json!({"error": reason})));
+                }
+            }
+        }
+        (Method::Get, "/api/settings") => {
+            let _ = request.respond(respond_json(200, serde_json::json!(load_settings())));
+        }
+        (Method::Post, "/api/settings") => {
+            let body = body_json(&mut request);
+            let pref = body
+                .get("default_source")
+                .and_then(|v| v.as_str())
+                .unwrap_or("auto")
+                .to_string();
+            if !["auto", "repo", "flatpak"].contains(&pref.as_str()) {
+                let _ = request.respond(respond_json(
+                    400,
+                    serde_json::json!({"error": "Choose auto, repo or flatpak."}),
+                ));
+                return;
+            }
+            let settings = Settings {
+                default_source: pref,
+            };
+            match save_settings(&settings) {
+                Ok(()) => {
+                    let _ = request.respond(respond_json(200, serde_json::json!(settings)));
+                }
+                Err(error) => {
+                    let _ = request.respond(respond_json(
+                        500,
+                        serde_json::json!({"error": format!("Could not save the setting: {}", error)}),
+                    ));
+                }
+            }
+        }
+        (Method::Get, "/api/updates") => {
+            let force = query_param(&url, "refresh").map(|v| v == "1").unwrap_or(false);
+            if !force {
+                let cache = state.updates_cache.lock().unwrap();
+                if let Some((at, value)) = cache.as_ref() {
+                    if at.elapsed() < Duration::from_secs(60) {
+                        let _ = request.respond(respond_json(200, value.clone()));
+                        return;
+                    }
+                }
+            }
+            let env = state.env();
+            let (items, error) = check_updates(&env);
+            let count = items.len();
+            let value = serde_json::json!({
+                "items": items,
+                "count": count,
+                "error": if error.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::json!(error)
+                },
+                "env": env,
+                "checked": now_secs(),
+                "can_update": elevation(&env).is_some() || env.terminal.is_some(),
+            });
+            *state.updates_cache.lock().unwrap() = Some((Instant::now(), value.clone()));
+            let _ = request.respond(respond_json(200, value));
+        }
+        (Method::Get, "/api/search") => {
+            let query = query_param(&url, "q").unwrap_or_default();
+            let query = query.trim().to_string();
+            if query.len() < 2 {
+                let _ = request.respond(respond_json(
+                    200,
+                    serde_json::json!({"q": query, "packages": [], "error": serde_json::Value::Null}),
+                ));
+                return;
+            }
+            let key = query.to_lowercase();
+            {
+                let cache = state.search_cache.lock().unwrap();
+                if let Some((at, value)) = cache.get(&key) {
+                    if at.elapsed() < Duration::from_secs(120) {
+                        let _ = request.respond(respond_json(200, value.clone()));
+                        return;
+                    }
+                }
+            }
+            let env = state.env();
+            let installed = state.installed();
+            let result = search_repos(&env, &query, &installed);
+            let cacheable = result
+                .get("error")
+                .map(|value| value.is_null())
+                .unwrap_or(true);
+            if cacheable {
+                state
+                    .search_cache
+                    .lock()
+                    .unwrap()
+                    .insert(key, (Instant::now(), result.clone()));
+            }
+            let _ = request.respond(respond_json(200, result));
+        }
+        (Method::Get, "/api/deps") => {
+            let name = query_param(&url, "name").unwrap_or_default();
+            let name = name.trim().to_string();
+            if !valid_package_name(&name) {
+                let _ = request.respond(respond_json(400, serde_json::json!({"error": "invalid package name"})));
+                return;
+            }
+            let env = state.env();
+            let packages = deps_argv(&env, &name)
+                .and_then(|argv| run_timeout(&argv[0], argv[1..].to_vec(), 25))
+                .map(|(_ok, text)| parse_deps_output(&env.pm, &text, &name))
+                .unwrap_or_default();
+            let note = if packages.is_empty() {
+                format!(
+                    "{} installs this package's dependencies by itself - LuminaHub cannot list them before the download starts.",
+                    env.pm_label
+                )
+            } else {
+                String::new()
+            };
+            let _ = request.respond(respond_json(
+                200,
+                serde_json::json!({"name": name, "packages": packages, "note": note}),
+            ));
+        }
+        (Method::Post, "/api/install-pkg") | (Method::Post, "/api/remove-pkg") => {
+            let install = path.ends_with("install-pkg");
+            let body = body_json(&mut request);
+            let name = body
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let repo = body
+                .get("repo")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !valid_package_name(&name) {
+                let _ = request.respond(respond_json(400, serde_json::json!({"error": "invalid package name"})));
+                return;
+            }
+            let env = state.env();
+            let base = if install {
+                pm_install_argv(&env)
+            } else {
+                pm_remove_argv(&env)
+            };
+            let Some(base) = base else {
+                let _ = request.respond(respond_json(
+                    409,
+                    serde_json::json!({"error": format!("{} cannot be used for this package manager.", if install { "Install" } else { "Remove" })}),
+                ));
+                return;
+            };
+
+            let mut parts: Vec<String> = base.iter().map(|s| s.to_string()).collect();
+            if install && env.pm == "dnf" && !repo.is_empty() {
+                parts.push(format!("--repo={}", repo));
+            }
+            parts.push(name.clone());
+            let mut manual_parts: Vec<String> = Vec::new();
+            if !env.root {
+                manual_parts.push("sudo".into());
+            }
+            manual_parts.extend(parts.iter().cloned());
+            let manual = manual_parts.join(" ");
+
+            match elevation_prefix(&env) {
+                Some(prefix) => {
+                    let mut argv = prefix;
+                    argv.extend(parts.iter().cloned());
+                    state.installed_now();
+                    state.search_cache.lock().unwrap().clear();
+                    let job = start_job(
+                        &state.jobs,
+                        &format!("__pkg:{}", name),
+                        if install { "install" } else { "remove" },
+                        argv,
+                        if repo.is_empty() {
+                            env.pm_label.clone()
+                        } else {
+                            repo.clone()
+                        },
+                    );
+                    let _ = request.respond(respond_json(200, serde_json::json!(job)));
+                }
+                None => {
+                    let fallback = if env.terminal.is_some() {
+                        let mut argv = vec!["sudo".to_string()];
+                        argv.extend(parts.iter().cloned());
+                        launch_in_terminal(&env, argv)
+                            .map(|terminal| serde_json::json!({"state": "terminal", "terminal": terminal}))
+                    } else {
+                        None
+                    };
+                    match fallback {
+                        Some(value) => {
+                            let _ = request.respond(respond_json(200, value));
+                        }
+                        None => {
+                            let _ = request.respond(respond_json(
+                                409,
+                                serde_json::json!({
+                                    "error": "This system needs a password for package installs, and no terminal window was found.",
+                                    "command": manual.trim().to_string(),
+                                }),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        (Method::Post, "/api/install") | (Method::Post, "/api/remove") => {
+            let action = if path.ends_with("install") { "install" } else { "remove" };
+            let body = body_json(&mut request);
+            let id = body
+                .get("id")
+                .and_then(|i| i.as_str())
+                .map(|s| s.to_string());
+            let source = body
+                .get("source")
+                .and_then(|s| s.as_str())
+                .unwrap_or("auto")
+                .to_string();
+
+            let Some(id) = id else {
+                let _ = request.respond(respond_json(400, serde_json::json!({"error": "missing id"})));
+                return;
+            };
+            let Some(entry) = state.catalog.iter().find(|e| e.id == id).cloned() else {
+                let _ = request.respond(respond_json(404, serde_json::json!({"error": "unknown app"})));
+                return;
+            };
+
+            let env = state.env();
+            let installed = state.installed();
+            let plan = if action == "install" {
+                install_command(&env, &entry, &source)
+            } else {
+                remove_command(&env, &entry, &installed, &source)
+            };
+
+            match plan {
+                Some((command, label)) => {
+                    state.installed_now();
+                    let job = start_job(&state.jobs, &entry.id, action, command, label);
+                    let _ = request.respond(respond_json(200, serde_json::json!(job)));
+                }
+                None => {
+                    // Never a dead end: say why, and hand over the exact command.
+                    let source_info = app_sources(&env, &entry, &installed)
+                        .into_iter()
+                        .find(|s| s["id"].as_str() == Some(source.as_str()))
+                        .or_else(|| app_sources(&env, &entry, &installed).into_iter().next());
+                    let reason = source_info
+                        .as_ref()
+                        .and_then(|s| s["reason"].as_str())
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or("Not available on this system");
+                    let command = source_info
+                        .as_ref()
+                        .and_then(|s| s["command"].as_str())
+                        .map(|s| s.to_string());
+                    let msg = if action == "install" {
+                        format!("Cannot install from this source: {}.", reason)
+                    } else {
+                        format!("Cannot remove this app: {}.", reason)
+                    };
+                    let _ = request.respond(respond_json(
+                        409,
+                        serde_json::json!({
+                            "error": msg,
+                            "reason": reason,
+                            "command": command,
+                            "can_terminal": env.terminal.is_some(),
+                        }),
+                    ));
+                }
+            }
+        }
+        (Method::Post, "/api/updates/apply") => {
+            let body = body_json(&mut request);
+            let name = body
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let kind = body
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("repo")
+                .to_string();
+            if !name.is_empty() && !valid_package_name(&name) {
+                let _ = request.respond(respond_json(
+                    400,
+                    serde_json::json!({"error": "invalid package name"}),
+                ));
+                return;
+            }
+            let env = state.env();
+            let Some((parts, label)) = upgrade_parts(&env, &name, &kind) else {
+                let _ = request.respond(respond_json(
+                    409,
+                    serde_json::json!({
+                        "error": format!("{} cannot update packages on this system.", env.pm_label),
+                    }),
+                ));
+                return;
+            };
+            let mut manual_parts: Vec<String> = Vec::new();
+            if !env.root {
+                manual_parts.push("sudo".into());
+            }
+            manual_parts.extend(parts.iter().cloned());
+            let manual = manual_parts.join(" ");
+
+            match elevation_prefix(&env) {
+                Some(prefix) => {
+                    let mut argv = prefix;
+                    argv.extend(parts);
+                    state.updates_now();
+                    state.installed_now();
+                    let job = start_job(
+                        &state.jobs,
+                        if name.is_empty() { "__updates" } else { "__update" },
+                        "update",
+                        argv,
+                        label,
+                    );
+                    let _ = request.respond(respond_json(200, serde_json::json!(job)));
+                }
+                None => {
+                    let fallback = if env.terminal.is_some() {
+                        let mut argv = vec!["sudo".to_string()];
+                        argv.extend(parts.iter().cloned());
+                        launch_in_terminal(&env, argv)
+                    } else {
+                        None
+                    };
+                    match fallback {
+                        Some(terminal) => {
+                            let _ = request.respond(respond_json(
+                                200,
+                                serde_json::json!({
+                                    "state": "terminal",
+                                    "terminal": terminal,
+                                    "command": manual,
+                                }),
+                            ));
+                        }
+                        None => {
+                            let _ = request.respond(respond_json(
+                                409,
+                                serde_json::json!({
+                                    "error": "Updating needs a password, and no terminal window was found.",
+                                    "command": manual,
+                                }),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        (Method::Post, "/api/terminal") => {
+            // No polkit agent and no passwordless sudo: open a terminal so the system can ask.
+            let body = body_json(&mut request);
+            let id = body.get("id").and_then(|i| i.as_str()).unwrap_or("");
+            let source = body.get("source").and_then(|s| s.as_str()).unwrap_or("auto");
+            let Some(entry) = state.catalog.iter().find(|e| e.id == id).cloned() else {
+                let _ = request.respond(respond_json(404, serde_json::json!({"error": "unknown app"})));
+                return;
+            };
+            let env = state.env();
+            let command: Option<Vec<String>> = match source {
+                "flatpak" => entry
+                    .flatpak
+                    .as_ref()
+                    .map(|f| vec!["flatpak".to_string(), "install".into(), "-y".into(), "--user".into(), "flathub".into(), f.clone()]),
+                _ => match (entry.pkgs.for_pm(&env.pm), pm_install_argv(&env)) {
+                    (Some(pkg), Some(base)) => {
+                        let mut argv: Vec<String> = Vec::new();
+                        if !env.root {
+                            argv.push("sudo".into());
+                        }
+                        argv.extend(base.iter().map(|s| s.to_string()));
+                        argv.push(pkg.clone());
+                        Some(argv)
+                    }
+                    _ => None,
+                },
+            };
+            match command.and_then(|c| launch_in_terminal(&env, c)) {
+                Some(terminal) => {
+                    let _ = request.respond(respond_json(
+                        200,
+                        serde_json::json!({"ok": true, "terminal": terminal}),
+                    ));
+                }
+                None => {
+                    let _ = request.respond(respond_json(
+                        409,
+                        serde_json::json!({"error": "No terminal emulator was found."}),
+                    ));
+                }
+            }
+        }
+        (Method::Post, "/api/setup-flatpak") => {
+            let env = state.env();
+            if let Some(command) = setup_flatpak_command(&env) {
+                let job = start_job(
+                    &state.jobs,
+                    "__flatpak",
+                    "setup",
+                    command,
+                    "Flatpak".to_string(),
+                );
+                let _ = request.respond(respond_json(200, serde_json::json!(job)));
+                return;
+            }
+            // Without polkit or passwordless sudo the setup asks in a terminal instead.
+            let script = flatpak_setup_script(&env);
+            let spawned = script.and_then(|script| {
+                let mut argv: Vec<String> = Vec::new();
+                if !env.root {
+                    argv.push("sudo".into());
+                }
+                argv.push("sh".into());
+                argv.push("-c".into());
+                argv.push(script);
+                launch_in_terminal(&env, argv)
+            });
+            match spawned {
+                Some(terminal) => {
+                    let _ = request.respond(respond_json(
+                        200,
+                        serde_json::json!({"ok": true, "terminal": terminal}),
+                    ));
+                }
+                None => {
+                    let _ = request.respond(respond_json(
+                        409,
+                        serde_json::json!({"error": "Flatpak is already ready, or this system cannot install packages automatically."}),
+                    ));
+                }
+            }
+        }
+        _ => {
+            if path.starts_with("/api/") {
+                let _ = request.respond(respond_json(404, serde_json::json!({"error": "not found"})));
+            } else {
+                let _ = request.respond(respond_text("text/html; charset=utf-8", INDEX_HTML));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Opening the window
+// ---------------------------------------------------------------------------------------------
+
+/// The bundled GTK/WebKit launcher: a real desktop window with no browser interface at all.
+fn window_launcher() -> Option<(String, Vec<String>)> {
+    if let Ok(custom) = std::env::var("LUMINAHUB_WINDOW") {
+        if !custom.is_empty() {
+            return Some((custom, Vec::new()));
+        }
+    }
+
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("luminahub-window").to_string_lossy().to_string());
+            if let Some(up) = dir.parent().and_then(|p| p.parent()) {
+                candidates.push(
+                    up.join("packaging/luminahub-window")
+                        .to_string_lossy()
+                        .to_string(),
+                );
+            }
+        }
+    }
+    candidates.push("/usr/lib/luminahub/luminahub-window".into());
+    candidates.push("packaging/luminahub-window".into());
+
+    for path in candidates {
+        if !Path::new(&path).exists() {
+            continue;
+        }
+        let usable = Command::new(&path)
+            .arg("--check")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if usable {
+            return Some((path, Vec::new()));
+        }
+    }
+    None
+}
+
+fn opener_command(url: &str) -> Option<(String, Vec<String>)> {
+    // 1. LuminaHub's own window.
+    if let Some((prog, extra)) = window_launcher() {
+        let mut args = extra;
+        args.push(url.to_string());
+        return Some((prog, args));
+    }
+    // 2. A chromeless app window from a Chromium-family browser.
+    let app_browsers = [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+        "microsoft-edge",
+        "brave-browser",
+        "vivaldi-stable",
+    ];
+    for prog in app_browsers {
+        if have(prog) {
+            return Some((
+                prog.to_string(),
+                vec![
+                    format!("--app={}", url),
+                    "--window-size=1280,860".to_string(),
+                    format!("--user-data-dir={}/.local/share/luminahub/browser", home_dir()),
+                ],
+            ));
+        }
+    }
+    if have("firefox") {
+        return Some(("firefox".into(), vec!["--new-window".into(), url.to_string()]));
+    }
+    Some(("xdg-open".into(), vec![url.to_string()]))
+}
+
+fn home_dir() -> String {
+    std::env::var("HOME").unwrap_or_else(|_| "/tmp".into())
+}
+
+fn main() {
+    let mut host = "127.0.0.1".to_string();
+    let mut port: u16 = 7317;
+    let mut open = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "serve" | "run" | "--serve" => {}
+            "--open" | "--gui" => open = true,
+            "--host" => host = args.next().unwrap_or(host),
+            "--port" => {
+                if let Some(p) = args.next().and_then(|p| p.parse().ok()) {
+                    port = p;
+                }
+            }
+            "--version" | "-V" => {
+                println!("luminahub {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--help" | "-h" => {
+                println!(
+                    "LuminaHub {} by Akhil Uthaman - app store for every Linux distribution\n\n\
+                     Usage: luminahub serve [--host 127.0.0.1] [--port 7317] [--open]\n\n\
+                     --open   open the LuminaHub window\n\
+                     --host   interface to bind (default 127.0.0.1)\n\
+                     --port   port to bind (default 7317, next free port if busy)",
+                    env!("CARGO_PKG_VERSION")
+                );
+                return;
+            }
+            other => eprintln!("unknown argument: {}", other),
+        }
+    }
+
+    let catalog: Vec<Entry> = match serde_json::from_str(CATALOG_JSON) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("catalog is corrupt: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let env = detect_env();
+    let state = Arc::new(State {
+        env: Mutex::new(env.clone()),
+        catalog,
+        jobs: Arc::new(Mutex::new(HashMap::new())),
+        installed: Mutex::new(None),
+        search_cache: Mutex::new(HashMap::new()),
+        updates_cache: Mutex::new(None),
+        started: Instant::now(),
+    });
+
+    // Warm the installed list in the background so the first page load is instant.
+    {
+        let warm = state.clone();
+        std::thread::spawn(move || {
+            warm.installed();
+        });
+    }
+
+    let mut server = None;
+    let mut last_err = String::new();
+    for candidate in port..port.saturating_add(20) {
+        match Server::http((host.as_str(), candidate)) {
+            Ok(s) => {
+                port = candidate;
+                server = Some(s);
+                break;
+            }
+            Err(e) => last_err = e.to_string(),
+        }
+    }
+    let server = match server {
+        Some(s) => s,
+        None => {
+            eprintln!("could not bind {}:{} - {}", host, port, last_err);
+            std::process::exit(1);
+        }
+    };
+
+    let url = format!("http://127.0.0.1:{}/", port);
+    println!(
+        "LuminaHub {} by Akhil Uthaman on {}",
+        env!("CARGO_PKG_VERSION"),
+        url
+    );
+    println!(
+        "{} | package manager: {} | flatpak: {}",
+        env.distro,
+        env.pm_label,
+        if env.flatpak_remote {
+            "flathub ready"
+        } else if env.flatpak {
+            "no flathub remote"
+        } else {
+            "not installed"
+        }
+    );
+
+    if open {
+        let target = url.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            match opener_command(&target) {
+                Some((prog, args)) => {
+                    if !args.is_empty() {
+                        if let Err(e) = Command::new(&prog).args(&args).spawn() {
+                            eprintln!("could not launch {}: {}", prog, e);
+                        }
+                    } else if let Err(e) = Command::new(&prog).spawn() {
+                        eprintln!("could not launch {}: {}", prog, e);
+                    }
+                }
+                None => eprintln!("open {} in your browser", target),
+            }
+        });
+    }
+
+    for request in server.incoming_requests() {
+        let state = state.clone();
+        std::thread::spawn(move || handle(state, request));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_for(pm: &str, flatpak: bool, remote: bool, root: bool) -> Environment {
+        Environment {
+            distro: "Test Linux".into(),
+            id: "test".into(),
+            pm: pm.into(),
+            pm_label: match pm {
+                "dnf" => "DNF".into(),
+                "apt" => "APT".into(),
+                other => other.to_uppercase(),
+            },
+            flatpak,
+            flatpak_remote: remote,
+            root,
+            pkexec: false,
+            sudo_nopass: false,
+            terminal: Some("xterm".into()),
+            can_elevate: root,
+        }
+    }
+
+    fn entry_with(flatpak: Option<&str>, dnf: Option<&str>) -> Entry {
+        Entry {
+            id: "demo".into(),
+            name: "Demo".into(),
+            tagline: String::new(),
+            description: String::new(),
+            category: "Test".into(),
+            color: "#000".into(),
+            glyph: None,
+            featured: false,
+            flatpak: flatpak.map(|s| s.to_string()),
+            pkgs: Pkgs {
+                dnf: dnf.map(|s| s.to_string()),
+                ..Pkgs::default()
+            },
+            homepage: None,
+        }
+    }
+
+    #[test]
+    fn reads_progress_percentages() {
+        assert_eq!(parse_percent("[####      ] 45%"), Some(45));
+        assert_eq!(parse_percent("Installing 100%"), Some(100));
+        assert_eq!(parse_percent("progress 7% ... 12%"), Some(12));
+        assert_eq!(parse_percent("no numbers here"), None);
+        assert_eq!(parse_percent("150%"), None);
+    }
+
+    #[test]
+    fn strips_ansi_and_carriage_returns() {
+        assert_eq!(sanitize("\u{1b}[1;32mDone\u{1b}[0m"), "Done");
+        assert_eq!(sanitize("10%\rdownloading 40%"), "downloading 40%");
+    }
+
+    #[test]
+    fn repository_is_the_default_and_flatpak_is_still_offered() {
+        let env = env_for("dnf", true, true, true);
+        let entry = entry_with(Some("org.mozilla.firefox"), Some("firefox"));
+
+        let sources = app_sources(&env, &entry, &HashSet::new());
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[0]["id"], "repo");
+        assert!(sources[0]["available"].as_bool().unwrap());
+        assert_eq!(sources[0]["detail"], "firefox");
+        assert_eq!(sources[1]["id"], "flatpak");
+        assert!(sources[1]["available"].as_bool().unwrap());
+
+        let (cmd, label) = install_command(&env, &entry, "auto").unwrap();
+        assert_eq!(label, "DNF");
+        assert_eq!(cmd, vec!["dnf", "install", "-y", "firefox"]);
+
+        let (cmd, label) = install_command(&env, &entry, "flatpak").unwrap();
+        assert_eq!(label, "Flatpak");
+        assert!(cmd.contains(&"org.mozilla.firefox".to_string()));
+        assert!(cmd.contains(&"--user".to_string()));
+    }
+
+    #[test]
+    fn flatpak_setup_is_offered_and_builds_the_right_steps() {
+        let env = env_for("dnf", false, false, true);
+        let script = flatpak_setup_script(&env).unwrap();
+        assert!(script.contains("dnf install -y flatpak"));
+        assert!(script.contains("remote-add"));
+        assert!(script.contains("flathub"));
+        // Root can run it directly, no prefix.
+        assert_eq!(setup_flatpak_command(&env).unwrap()[0], "sh");
+
+        // A per-user remote alone needs no privileges.
+        let env = env_for("dnf", true, false, false);
+        assert_eq!(setup_flatpak_command(&env).unwrap()[0], "flatpak");
+    }
+
+    #[test]
+    fn flatpak_only_app_explains_itself_without_flatpak() {
+        let env = env_for("dnf", false, false, true);
+        let entry = entry_with(Some("com.spotify.Client"), None);
+
+        let sources = app_sources(&env, &entry, &HashSet::new());
+        assert!(!sources[0]["available"].as_bool().unwrap());
+        assert!(sources[0]["reason"].as_str().unwrap().contains("Not packaged"));
+        assert!(!sources[1]["available"].as_bool().unwrap());
+        assert!(sources[1]["reason"].as_str().unwrap().contains("Flatpak is not installed"));
+        assert_eq!(sources[1]["setup"], true);
+        assert!(install_command(&env, &entry, "auto").is_none());
+    }
+
+    #[test]
+    fn needs_a_password_helper_but_never_dead_ends() {
+        // Not root, no polkit, no passwordless sudo: the repo needs a terminal.
+        let env = env_for("dnf", true, true, false);
+        let entry = entry_with(None, Some("gimp"));
+        assert!(install_command(&env, &entry, "repo").is_none());
+        let sources = app_sources(&env, &entry, &HashSet::new());
+        assert_eq!(sources[0]["needs_password"], true);
+        assert_eq!(sources[0]["command"], "sudo dnf install -y gimp");
+
+        // Flatpak is per-user and needs no password at all.
+        let entry = entry_with(Some("org.gimp.GIMP"), Some("gimp"));
+        assert!(install_command(&env, &entry, "flatpak").is_some());
+    }
+
+    #[test]
+    fn terminal_runs_the_command_in_its_own_window() {
+        let argv = terminal_command("xterm", &["sudo".into(), "dnf".into(), "install".into(), "-y".into(), "gimp".into()]);
+        assert_eq!(argv[0], "xterm");
+        assert_eq!(argv[1], "-e");
+        let script = argv.last().unwrap();
+        assert!(script.contains("sudo dnf install -y gimp"));
+        assert!(script.contains("Press Enter"));
+
+        let argv = terminal_command("gnome-terminal", &["true".into()]);
+        assert_eq!(argv[1], "--");
+    }
+
+    #[test]
+    fn job_runs_streams_and_finishes() {
+        let jobs: Jobs = Arc::new(Mutex::new(HashMap::new()));
+        let job = start_job(
+            &jobs,
+            "demo",
+            "install",
+            vec![
+                "sh".into(),
+                "-c".into(),
+                "echo 'starting'; echo 'progress 20%'; echo 'progress 100%'; exit 0".into(),
+            ],
+            "Test".into(),
+        );
+
+        let mut finished = None;
+        for _ in 0..100 {
+            let snapshot = jobs.lock().unwrap().get(&job.id).cloned().unwrap();
+            if snapshot.state != "running" {
+                finished = Some(snapshot);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let done = finished.expect("job should finish");
+        assert_eq!(done.state, "done");
+        assert_eq!(done.percent, 100);
+        assert!(done.log.iter().any(|l| l.contains("starting")));
+    }
+
+    #[test]
+    fn failed_job_is_marked_failed() {
+        let jobs: Jobs = Arc::new(Mutex::new(HashMap::new()));
+        let job = start_job(
+            &jobs,
+            "broken",
+            "install",
+            vec!["sh".into(), "-c".into(), "echo 'nope' >&2; exit 1".into()],
+            "Test".into(),
+        );
+
+        let mut finished = None;
+        for _ in 0..100 {
+            let snapshot = jobs.lock().unwrap().get(&job.id).cloned().unwrap();
+            if snapshot.state != "running" {
+                finished = Some(snapshot);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let done = finished.expect("job should finish");
+        assert_eq!(done.state, "failed");
+        assert!(done.log.iter().any(|l| l.contains("nope")));
+    }
+
+    #[test]
+    fn reads_repository_files() {
+        let text = "[baseos]\nname=BaseOS\nbaseurl=https://example.org/baseos\nenabled=1\n\n\
+                    [appstream]\nname=AppStream\nmetalink=https://example.org/metalink\nenabled=0\n";
+        let repos = parse_ini_repos(text, "/etc/yum.repos.d/test.repo");
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0].id, "baseos");
+        assert_eq!(repos[0].url, "https://example.org/baseos");
+        assert!(repos[0].enabled);
+        assert!(!repos[1].enabled);
+        assert!(repos[1].url.contains("metalink"));
+        // Two repositories sharing one file are never deleted by accident.
+        assert!(!repos[0].can_remove);
+
+        let single = parse_ini_repos("[extra]\nname=Extra\nbaseurl=https://x/y\n", "f.repo");
+        assert!(single[0].can_remove);
+        assert!(single[0].enabled);
+    }
+
+    #[test]
+    fn reads_apt_sources_and_builds_the_toggle() {
+        let text = "deb http://deb.debian.org/debian bookworm main contrib\n\
+                    # deb http://security.debian.org bookworm-security main\n";
+        let repos = parse_apt_repos(text, "/etc/apt/sources.list.d/extra.list");
+        assert_eq!(repos.len(), 2);
+        assert!(repos[0].enabled);
+        assert_eq!(repos[0].name, "bookworm main contrib");
+        assert!(!repos[1].enabled);
+        assert_eq!(repos[1].line, 2);
+
+        let env = env_for("apt", true, true, true);
+        let script = repo_action_script(&env, &repos[1], "enable").unwrap();
+        assert!(script.contains("2s|^#*deb |deb |"));
+        let script = repo_action_script(&env, &repos[0], "disable").unwrap();
+        assert!(script.contains("1s|^deb |#deb |"));
+    }
+
+    #[test]
+    fn toggles_and_removes_deb822_sources() {
+        let text = "Types: deb\nURIs: http://example.org/ubuntu\nSuites: noble\n\
+                    Components: main\n\nTypes: deb\nURIs: http://example.org/other\n\
+                    Suites: noble\nComponents: main\nEnabled: no\n";
+        let repos = parse_apt_repos(text, "/etc/apt/sources.list.d/example.sources");
+        assert_eq!(repos.len(), 2);
+        assert!(repos[0].enabled);
+        assert!(!repos[1].enabled);
+        assert_eq!(repos[0].line, 1);
+        assert_eq!(repos[0].end, 4);
+
+        let env = env_for("apt", true, true, true);
+        let script = repo_action_script(&env, &repos[1], "enable").unwrap();
+        assert!(script.contains("Enabled: yes"));
+        assert!(script.contains("6,10"));
+        let script = repo_action_script(&env, &repos[0], "remove").unwrap();
+        assert!(script.contains("1,4d"));
+    }
+
+    #[test]
+    fn understands_repository_search_output() {
+        let dnf = "============= Name Exactly Matched: gimp =============\n\
+                   gimp.x86_64 : GNU Image Manipulation Program\n";
+        let found = parse_search_output("dnf", dnf);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "gimp");
+        assert_eq!(found[0].summary, "GNU Image Manipulation Program");
+
+        let apt = "gimp - GNU Image Manipulation Program\n";
+        let found = parse_search_output("apt", apt);
+        assert_eq!(found[0].name, "gimp");
+        assert_eq!(found[0].summary, "GNU Image Manipulation Program");
+
+        let pacman = "extra/gimp 3.0.2-1 [installed]\n    GNU Image Manipulation Program\n";
+        let found = parse_search_output("pacman", pacman);
+        assert_eq!(found[0].repo, "extra");
+        assert_eq!(found[0].name, "gimp");
+        assert_eq!(found[0].version, "3.0.2-1");
+        assert_eq!(found[0].summary, "GNU Image Manipulation Program");
+
+        // The same package is only listed once.
+        let twice = "gimp.x86_64 : One\ngimp.x86_64 : Two\n";
+        assert_eq!(parse_search_output("dnf", twice).len(), 1);
+    }
+
+    #[test]
+    fn dependency_names_are_cleaned_up() {
+        let text = "glibc-2.39-12.el10.x86_64\nlibX11-1.8.7-3.el10.x86_64\n\
+                    1:gimp-libs-3.0.0-1.el10.x86_64\n";
+        let deps = parse_deps_output("dnf", text, "gimp");
+        assert_eq!(
+            deps,
+            vec![
+                "glibc".to_string(),
+                "libX11".to_string(),
+                "gimp-libs".to_string()
+            ]
+        );
+
+        let apt = "libc6\n  Depends: libgcc-s1\n  Depends: <libfoo>\n";
+        let deps = parse_deps_output("apt", apt, "gimp");
+        assert!(deps.contains(&"libgcc-s1".to_string()));
+        assert!(deps.contains(&"libfoo".to_string()));
+    }
+
+    #[test]
+    fn adding_a_repository_writes_its_own_file() {
+        let env = env_for("dnf", true, true, true);
+        let (script, path) = repo_add_script(
+            &env,
+            "Extra packages",
+            "https://example.org/repo",
+            "https://example.org/key",
+            "",
+            "",
+        )
+        .unwrap();
+        assert!(path.ends_with("/etc/yum.repos.d/luminahub-extra-packages.repo"));
+        assert!(script.contains("baseurl=https://example.org/repo"));
+        assert!(script.contains("gpgcheck=1"));
+        assert!(script.contains("enabled=1"));
+
+        assert!(repo_add_script(&env, "", "https://x", "", "", "").is_err());
+        assert!(repo_add_script(&env, "x", "not a url", "", "", "").is_err());
+
+        let apt = env_for("apt", false, false, true);
+        let (script, path) =
+            repo_add_script(&apt, "Extra", "https://example.org/deb", "", "stable", "main").unwrap();
+        assert!(path.ends_with("/etc/apt/sources.list.d/luminahub-extra.list"));
+        assert!(script.contains("deb https://example.org/deb stable main"));
+        assert!(repo_add_script(&apt, "Extra", "https://example.org/deb", "", "", "").is_err());
+    }
+
+    #[test]
+    fn settings_round_trip_through_json() {
+        let settings = Settings {
+            default_source: "repo".into(),
+        };
+        let text = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.default_source, "repo");
+        let empty: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.default_source, "auto");
+    }
+
+    #[test]
+    fn reads_pending_updates_from_every_package_manager() {
+        // repoquery gives the bare package name; check-update gives name.arch.
+        let dnf = "gimp\t3.0.2-1.el10\tappstream\nkernel\t6.12.5-200.el10\tbaseos\n";
+        let found = parse_updates_output("dnf", dnf);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].name, "gimp");
+        assert_eq!(found[0].version, "3.0.2-1.el10");
+        assert_eq!(found[0].source, "appstream");
+
+        // Plain check-update output, including a name long enough to wrap onto its own line.
+        let plain = "Last metadata expiration check: 0:02:00 ago.\n\n\
+                     bash.x86_64        5.2.15-2.el10       baseos\n\
+                     a-very-long-package-name.noarch\n\
+                                        1.0-2.el10         appstream\n";
+        let found = parse_updates_output("dnf", plain);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].name, "bash");
+        assert_eq!(found[1].name, "a-very-long-package-name");
+        assert_eq!(found[1].version, "1.0-2.el10");
+        assert_eq!(found[1].source, "appstream");
+
+        let apt = "Inst libc6 [2.39-0ubuntu8.2] (2.39-0ubuntu8.4 Ubuntu:24.04/noble [amd64])\n";
+        let found = parse_updates_output("apt", apt);
+        assert_eq!(found[0].name, "libc6");
+        assert_eq!(found[0].current, "2.39-0ubuntu8.2");
+        assert_eq!(found[0].version, "2.39-0ubuntu8.4");
+
+        let pacman = "gimp 3.0.0-1 -> 3.0.2-1\n";
+        let found = parse_updates_output("pacman", pacman);
+        assert_eq!(found[0].current, "3.0.0-1");
+        assert_eq!(found[0].version, "3.0.2-1");
+
+        let zypper = "S | Repository | Name | Current Version | Available Version | Arch\n\
+                      --+------------+------+-----------------+-------------------+-----\n\
+                      v | repo-update | bash | 5.2.15-1 | 5.2.15-2 | x86_64\n";
+        let found = parse_updates_output("zypper", zypper);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "bash");
+        assert_eq!(found[0].current, "5.2.15-1");
+        assert_eq!(found[0].source, "repo-update");
+    }
+
+    #[test]
+    fn update_commands_target_one_package_or_everything() {
+        let env = env_for("dnf", true, true, true);
+        let (cmd, label) = upgrade_parts(&env, "bash", "repo").unwrap();
+        assert_eq!(label, "DNF");
+        assert_eq!(cmd.join(" "), "dnf upgrade -y bash");
+        let (cmd, _) = upgrade_parts(&env, "", "repo").unwrap();
+        assert_eq!(cmd.join(" "), "dnf upgrade -y");
+
+        let (cmd, _) = upgrade_parts(&env, "org.gimp.GIMP", "flatpak").unwrap();
+        assert_eq!(cmd[0], "flatpak");
+        assert!(cmd.contains(&"org.gimp.GIMP".to_string()));
+
+        let apt = env_for("apt", false, false, true);
+        let (cmd, _) = upgrade_parts(&apt, "bash", "repo").unwrap();
+        assert!(cmd.contains(&"--only-upgrade".to_string()));
+        let (cmd, _) = upgrade_parts(&apt, "", "repo").unwrap();
+        assert_eq!(cmd.join(" "), "apt-get upgrade -y");
+
+        let flatpak_only = env_for("dnf", false, false, true);
+        assert!(upgrade_parts(&flatpak_only, "org.gimp.GIMP", "flatpak").is_none());
+    }
+}
