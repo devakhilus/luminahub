@@ -4,6 +4,8 @@
 
 **LuminaHub by Akhil Uthaman.**
 
+Website: [akhilus.thedev.me/luminahub](https://akhilus.thedev.me/luminahub/)
+
 A Play-Store-style software centre that runs on Red Hat / Fedora / Rocky / Alma, Ubuntu / Debian,
 openSUSE, Arch / Manjaro and Alpine. One small static binary, no account, no login, no background
 service: it opens, shows apps, installs them with your distribution's own package manager
