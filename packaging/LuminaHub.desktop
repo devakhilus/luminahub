@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=LuminaHub
+Name=Lumina Hub
 GenericName=App Store
-Comment=LuminaHub by Akhil Uthaman - install apps and games on any Linux distribution
+Comment=Lumina Hub by Akhil Uthaman - install apps and games on any Linux distribution
 Exec=luminahub-gui
 Icon=luminahub
 Terminal=false

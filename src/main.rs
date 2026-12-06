@@ -1,4 +1,4 @@
-//! LuminaHub by Akhil Uthaman - a fast, Play-Store-like application store for every Linux
+//! Lumina Hub by Akhil Uthaman - a fast, Play-Store-like application store for every Linux
 //! distribution.
 //!
 //! One static binary: it detects the distribution's package manager (dnf, zypper, apt, pacman,
@@ -197,7 +197,7 @@ fn detect_env() -> Environment {
 
     let root = unsafe { libc_uid() } == 0;
     let pkexec = have("pkexec");
-    // A passwordless sudo lets LuminaHub work without a polkit agent at all.
+    // A passwordless sudo lets Lumina Hub work without a polkit agent at all.
     let sudo_nopass = !root
         && have("sudo")
         && Command::new("sudo")
@@ -210,7 +210,7 @@ fn detect_env() -> Environment {
         .unwrap_or(false);
 
     // No polkit agent, but sudo plus a graphical askpass helper: sudo asks for the password in
-    // its own small window instead of LuminaHub having to hand the job to a terminal.
+    // its own small window instead of Lumina Hub having to hand the job to a terminal.
     let askpass = if root || pkexec || sudo_nopass || !have("sudo") {
         None
     } else {
@@ -271,10 +271,10 @@ fn askpass_helper() -> Option<String> {
     HELPERS.iter().find(|p| have(p)).map(|p| p.to_string())
 }
 
-/// A tiny script that prints the password sudo should use, written into LuminaHub's own cache
+/// A tiny script that prints the password sudo should use, written into Lumina Hub's own cache
 /// directory. sudo runs it through SUDO_ASKPASS, so no terminal window is needed.
 fn askpass_script(helper: &str) -> String {
-    let title = "LuminaHub needs your password";
+    let title = "Lumina Hub needs your password";
     let body = match helper {
         "zenity" => format!("zenity --password --title={}", shell_quote(title)),
         "kdialog" => format!(
@@ -286,7 +286,7 @@ fn askpass_script(helper: &str) -> String {
         "yad" => format!("yad --title={} --password --separator=", shell_quote(title)),
         other => format!("{} {}", shell_quote(other), shell_quote(title)),
     };
-    format!("#!/bin/sh\n# LuminaHub - asks for your password so a package can be installed.\nexec {}\n", body)
+    format!("#!/bin/sh\n# Lumina Hub - asks for your password so a package can be installed.\nexec {}\n", body)
 }
 
 /// Writes (once) the askpass helper and returns its path, or None when no dialog program exists.
@@ -585,7 +585,7 @@ enum Elevation {
     SudoAskpass,
 }
 
-/// How LuminaHub can become root: it is already root, the desktop's own polkit password dialog can
+/// How Lumina Hub can become root: it is already root, the desktop's own polkit password dialog can
 /// ask (pkexec), sudo needs no password, or sudo can ask through a graphical askpass helper.
 /// Otherwise the person runs the command in a terminal.
 fn elevation(env: &Environment) -> Option<Elevation> {
@@ -772,7 +772,7 @@ fn setup_flatpak_command(env: &Environment) -> Option<Vec<String>> {
 /// Runs an install command in a visible terminal window so the system can ask for a password.
 fn terminal_command(terminal: &str, command: &[String]) -> Vec<String> {
     let script = format!(
-        "echo 'LuminaHub: working, type your password if asked.'; {}; code=$?; echo; \
+        "echo 'Lumina Hub: working, type your password if asked.'; {}; code=$?; echo; \
          if [ $code -eq 0 ]; then echo 'Finished - you can close this window.'; \
          else echo \"Stopped (exit code $code).\"; fi; \
          read -r -p 'Press Enter to close...' _",
@@ -1103,7 +1103,7 @@ fn parse_pacman_repos(text: &str, file: &str) -> Vec<Repo> {
                 can_remove: !part_of_arch,
                 note: if part_of_arch {
                     format!(
-                        "the {} mirror is part of Arch itself: LuminaHub can switch it on or off, but it will not delete it",
+                        "the {} mirror is part of Arch itself: Lumina Hub can switch it on or off, but it will not delete it",
                         id
                     )
                 } else {
@@ -1161,7 +1161,7 @@ fn list_repos(env: &Environment) -> Vec<Repo> {
 }
 
 /// Removes one section from a file that holds several repositories. A `.bak` copy is kept, and if
-/// the file changed underneath LuminaHub nothing is touched.
+/// the file changed underneath Lumina Hub nothing is touched.
 fn section_remove_script(file: &str, id: &str, start: usize, end: usize) -> String {
     let file = shell_quote(file);
     let header = shell_quote(&format!("^[{}]", id));
@@ -1190,7 +1190,7 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
             "enable" | "disable" => {
                 if !repo.can_toggle {
                     return Err(if repo.note.is_empty() {
-                        "This repository cannot be switched from LuminaHub.".into()
+                        "This repository cannot be switched from Lumina Hub.".into()
                     } else {
                         repo.note.clone()
                     });
@@ -1217,7 +1217,7 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
             "remove" => {
                 if !repo.can_remove {
                     return Err(if repo.note.is_empty() {
-                        "LuminaHub cannot delete this repository automatically.".into()
+                        "Lumina Hub cannot delete this repository automatically.".into()
                     } else {
                         format!("Cannot remove it: {}.", repo.note)
                     });
@@ -1234,7 +1234,7 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
             "enable" | "disable" => {
                 if !repo.can_toggle {
                     return Err(if repo.note.is_empty() {
-                        "This repository cannot be switched from LuminaHub.".into()
+                        "This repository cannot be switched from Lumina Hub.".into()
                     } else {
                         repo.note.clone()
                     });
@@ -1254,7 +1254,7 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
             "remove" => {
                 if !repo.can_remove {
                     return Err(if repo.note.is_empty() {
-                        "LuminaHub cannot delete this source automatically.".into()
+                        "Lumina Hub cannot delete this source automatically.".into()
                     } else {
                         format!("Cannot remove it: {}.", repo.note)
                     });
@@ -1276,7 +1276,7 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
             "remove" => {
                 if !repo.can_remove {
                     return Err(if repo.note.is_empty() {
-                        "LuminaHub cannot delete this repository automatically.".into()
+                        "Lumina Hub cannot delete this repository automatically.".into()
                     } else {
                         format!("Cannot remove it: {}.", repo.note)
                     });
@@ -1306,7 +1306,7 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
             "remove" => {
                 if !repo.can_remove {
                     return Err(if repo.note.is_empty() {
-                        "LuminaHub cannot delete this repository automatically.".into()
+                        "Lumina Hub cannot delete this repository automatically.".into()
                     } else {
                         format!("Cannot remove it: {}.", repo.note)
                     });
@@ -1771,7 +1771,7 @@ fn search_repos(env: &Environment, query: &str, installed: &HashSet<String>) -> 
             "packages": [],
             "elapsed_ms": started.elapsed().as_millis() as u64,
             "error": format!(
-                "{} is still reading its package lists (it can take a minute the first time). LuminaHub keeps working and answers instantly from then on.",
+                "{} is still reading its package lists (it can take a minute the first time). Lumina Hub keeps working and answers instantly from then on.",
                 env.pm_label
             ),
         }),
@@ -1781,7 +1781,7 @@ fn search_repos(env: &Environment, query: &str, installed: &HashSet<String>) -> 
 // ---------------------------------------------------------------------------------------------
 // Repository index
 //
-// Reading the package manager once, in the background, gives LuminaHub the whole list of available
+// Reading the package manager once, in the background, gives Lumina Hub the whole list of available
 // packages. Search then answers from memory instantly instead of starting the package manager for
 // every keystroke, which is what made the first search feel slow.
 // ---------------------------------------------------------------------------------------------
@@ -2864,9 +2864,9 @@ fn app_sources(env: &Environment, entry: &Entry, installed: &HashSet<String>) ->
     let fp_reason = if fp.is_none() {
         "No Flatpak build for this app".to_string()
     } else if !env.flatpak {
-        "Flatpak is not installed yet - LuminaHub can set it up".to_string()
+        "Flatpak is not installed yet - Lumina Hub can set it up".to_string()
     } else if !env.flatpak_remote {
-        "Flathub is not set up yet - LuminaHub can add it".to_string()
+        "Flathub is not set up yet - Lumina Hub can add it".to_string()
     } else {
         String::new()
     };
@@ -2880,7 +2880,7 @@ fn app_sources(env: &Environment, entry: &Entry, installed: &HashSet<String>) ->
         "needs_password": false,
         "command": fp.as_ref().map(|id| format!("flatpak install -y --user flathub {}", id)),
         "reason": fp_reason,
-        // Only offered when LuminaHub can really do it: itself, or in a terminal window.
+        // Only offered when Lumina Hub can really do it: itself, or in a terminal window.
         "setup": fp.is_some()
             && !flatpak_ready(env)
             && (setup_flatpak_command(env).is_some() || env.terminal.is_some()),
@@ -2951,7 +2951,7 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
             let _ = request.respond(respond_text("application/javascript; charset=utf-8", APP_JS));
         }
         (Method::Get, "/api/icon") => {
-            // The artwork LuminaHub ships for the app, or failing that the real icon the
+            // The artwork Lumina Hub ships for the app, or failing that the real icon the
             // distribution already has installed, if it has one.
             let id = query_param(&url, "id").unwrap_or_default();
             let icon = builtin_icons::lookup(&id)
@@ -3226,7 +3226,7 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
                 .unwrap_or_default();
             let note = if packages.is_empty() {
                 format!(
-                    "{} installs this package's dependencies by itself - LuminaHub cannot list them before the download starts.",
+                    "{} installs this package's dependencies by itself - Lumina Hub cannot list them before the download starts.",
                     env.pm_label
                 )
             } else {
@@ -3620,7 +3620,7 @@ fn window_launcher() -> Option<(String, Vec<String>)> {
 }
 
 fn opener_command(url: &str) -> Option<(String, Vec<String>)> {
-    // 1. LuminaHub's own window.
+    // 1. Lumina Hub's own window.
     if let Some((prog, extra)) = window_launcher() {
         let mut args = extra;
         args.push(url.to_string());
@@ -3679,9 +3679,9 @@ fn main() {
             }
             "--help" | "-h" => {
                 println!(
-                    "LuminaHub {} by Akhil Uthaman - app store for every Linux distribution\n\n\
+                    "Lumina Hub {} by Akhil Uthaman - app store for every Linux distribution\n\n\
                      Usage: luminahub serve [--host 127.0.0.1] [--port 7317] [--open]\n\n\
-                     --open   open the LuminaHub window\n\
+                     --open   open the Lumina Hub window\n\
                      --host   interface to bind (default 127.0.0.1)\n\
                      --port   port to bind (default 7317, next free port if busy)",
                     env!("CARGO_PKG_VERSION")
@@ -3750,7 +3750,7 @@ fn main() {
 
     let url = format!("http://127.0.0.1:{}/", port);
     println!(
-        "LuminaHub {} by Akhil Uthaman on {}",
+        "Lumina Hub {} by Akhil Uthaman on {}",
         env!("CARGO_PKG_VERSION"),
         url
     );

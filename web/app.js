@@ -1,4 +1,4 @@
-/* LuminaHub front end: no framework, no build step, first paint from one JSON fetch. */
+/* Lumina Hub front end: no framework, no build step, first paint from one JSON fetch. */
 
 const state = {
   apps: [],
@@ -26,6 +26,38 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+// -------------------------------------------------------------------- theme
+
+const THEMES = {
+  blue: { a: '#4f8dff', b: '#7c5cff', rgb: '79, 141, 255', rgb2: '124, 92, 255', ink: '#a9c6ff' },
+  orange: { a: '#ff8a3d', b: '#ff5f6d', rgb: '255, 138, 61', rgb2: '255, 95, 109', ink: '#ffc7a3' },
+  green: { a: '#2fbf71', b: '#12a4a4', rgb: '47, 191, 113', rgb2: '18, 164, 164', ink: '#9be8c0' },
+  violet: { a: '#b06bff', b: '#ff5fa2', rgb: '176, 107, 255', rgb2: '255, 95, 162', ink: '#dcc0ff' },
+};
+
+function applyTheme(name) {
+  const theme = THEMES[name] || THEMES.blue;
+  const style = document.documentElement.style;
+  style.setProperty('--accent', theme.a);
+  style.setProperty('--accent-2', theme.b);
+  style.setProperty('--accent-rgb', theme.rgb);
+  style.setProperty('--accent2-rgb', theme.rgb2);
+  style.setProperty('--accent-ink', theme.ink);
+  document.querySelectorAll('.swatch').forEach((b) => {
+    b.classList.toggle('active', b.dataset.theme === (THEMES[name] ? name : 'blue'));
+  });
+}
+
+function storedTheme() {
+  try {
+    return localStorage.getItem('luminahub-theme');
+  } catch (e) {
+    return null;
+  }
+}
+
+applyTheme(storedTheme());
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -101,7 +133,7 @@ function renderSourcePicker(app) {
   const pick = chosenSource(app);
 
   for (const src of list) {
-    // An unavailable source stays clickable when LuminaHub can set it up first.
+    // An unavailable source stays clickable when Lumina Hub can set it up first.
     const selectable = src.available || src.setup;
     const btn = el('button', 'source' + (src.id === pick ? ' active' : '') + (selectable ? '' : ' off'));
     btn.disabled = !selectable;
@@ -214,7 +246,7 @@ async function loadRepoSearch(q, seq) {
   } catch (e) {
     if (seq !== state.searchSeq) return;
     state.repoResults = [];
-    state.repoError = 'Could not reach the package manager. Is LuminaHub still running?';
+    state.repoError = 'Could not reach the package manager. Is Lumina Hub still running?';
     renderRepoResults(q);
   }
 }
@@ -573,7 +605,7 @@ async function loadRepos() {
     if (data.env) state.env = data.env;
     renderRepos();
   } catch (e) {
-    $('repo-manage').textContent = 'Could not read the repository list. Is LuminaHub still running?';
+    $('repo-manage').textContent = 'Could not read the repository list. Is Lumina Hub still running?';
   }
 }
 
@@ -722,7 +754,7 @@ async function loadUpdates(force) {
     state.updates.error = data.error || '';
     state.updates.at = data.checked || 0;
   } catch (e) {
-    state.updates.error = 'Could not reach the package manager. Is LuminaHub still running?';
+    state.updates.error = 'Could not reach the package manager. Is Lumina Hub still running?';
   }
   state.updates.loading = false;
   renderUpdatesBadge();
@@ -1257,7 +1289,7 @@ async function startJob(app, action, source) {
       renderDetailJob(state.current);
     }
   } catch (e) {
-    toast('Could not reach LuminaHub. Is it still running?', 'err');
+    toast('Could not reach Lumina Hub. Is it still running?', 'err');
   }
 }
 
@@ -1275,7 +1307,7 @@ async function openTerminal(app, source) {
     }
     toast(`Finish the install in the ${data.terminal} window, then press Refresh.`, 'ok');
   } catch (e) {
-    toast('Could not reach LuminaHub.', 'err');
+    toast('Could not reach Lumina Hub.', 'err');
   }
 }
 
@@ -1302,7 +1334,7 @@ async function setupFlatpak(app) {
       renderDetailJob(state.current);
     }
   } catch (e) {
-    toast('Could not reach LuminaHub.', 'err');
+    toast('Could not reach Lumina Hub.', 'err');
   }
 }
 
@@ -1380,8 +1412,8 @@ async function bootstrap() {
     $('env-text').textContent = 'Offline';
     $('grid').innerHTML = '';
     const msg = el('div', 'empty');
-    msg.appendChild(el('h3', null, 'Cannot reach the LuminaHub service'));
-    msg.appendChild(el('p', null, 'Restart LuminaHub from your applications menu, then reload this page.'));
+    msg.appendChild(el('h3', null, 'Cannot reach the Lumina Hub service'));
+    msg.appendChild(el('p', null, 'Restart Lumina Hub from your applications menu, then reload this page.'));
     $('main').appendChild(msg);
   }
 }
@@ -1434,6 +1466,17 @@ $('settings').addEventListener('click', (e) => {
 });
 document.querySelectorAll('#pref-source button').forEach((b) => {
   b.addEventListener('click', () => setPref(b.dataset.pref));
+});
+
+document.querySelectorAll('.swatch').forEach((b) => {
+  b.addEventListener('click', () => {
+    applyTheme(b.dataset.theme);
+    try {
+      localStorage.setItem('luminahub-theme', b.dataset.theme);
+    } catch (e) {
+      /* private mode: the colour still applies for this session */
+    }
+  });
 });
 $('r-add').addEventListener('click', addRepo);
 $('update-all').addEventListener('click', () => startUpdate(null));

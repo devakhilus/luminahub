@@ -1,7 +1,7 @@
 Name:           luminahub
-Version:        0.6.3
+Version:        0.6.4
 Release:        1%{?dist}
-Summary:        LuminaHub by Akhil Uthaman - app store for every Linux distribution
+Summary:        Lumina Hub by Akhil Uthaman - app store for every Linux distribution
 License:        MIT
 BuildArch:      x86_64
 URL:            https://t.me/LinuxLuminaries
@@ -12,7 +12,7 @@ Recommends:     python3-gi
 Recommends:     webkit2gtk4.1
 
 %description
-LuminaHub by Akhil Uthaman - a fast, Play-Store-style software centre with no account
+Lumina Hub by Akhil Uthaman - a fast, Play-Store-style software centre with no account
 and no daemon.
 
 It installs and removes applications through the distribution's own package
@@ -43,6 +43,11 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/lum
 /usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %changelog
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.4-1
+- The window title, the menu entry and the close prompt now read "Lumina Hub".
+- Settings has a theme colour switcher (blue, orange, green or violet), remembered
+  the next time the window opens.
+
 * Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.3-1
 - Closing the window now asks first ("Close LuminaHub?"), so an install or update that is
   still running is not cut off by accident.

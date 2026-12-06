@@ -1,8 +1,8 @@
-![LuminaHub — Discover screen](assets/luminahub-discover.png)
+![Lumina Hub — Discover screen](assets/luminahub-discover.png)
 
-# LuminaHub — an app store for every Linux distribution
+# Lumina Hub — an app store for every Linux distribution
 
-**LuminaHub by Akhil Uthaman.**
+**Lumina Hub by Akhil Uthaman.**
 
 Website: [akhilus.thedev.me/luminahub](https://akhilus.thedev.me/luminahub/)
 
@@ -13,7 +13,7 @@ service: it opens, shows apps, installs them with your distribution's own packag
 
 ## Install
 
-Red Hat / Fedora / Rocky / Alma / openSUSE, from the LuminaHub repository (recommended — updates
+Red Hat / Fedora / Rocky / Alma / openSUSE, from the Lumina Hub repository (recommended — updates
 arrive with `sudo dnf upgrade`):
 
 ```sh
@@ -31,7 +31,7 @@ Red Hat / Fedora / Rocky / Alma / openSUSE, from a downloaded file:
 sudo dnf install ./luminahub-0.6.3-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.6.3-1.x86_64.rpm
 ```
 
-Debian / Ubuntu, as a normal package from the LuminaHub repository (recommended — updates arrive
+Debian / Ubuntu, as a normal package from the Lumina Hub repository (recommended — updates arrive
 with `sudo apt upgrade`):
 
 ```sh
@@ -52,15 +52,15 @@ sudo apt install ./luminahub_0.6.3_amd64.deb
 Any distribution, no install at all (AppImage):
 
 ```sh
-chmod +x LuminaHub-0.6.3-x86_64.AppImage
-./LuminaHub-0.6.3-x86_64.AppImage
+chmod +x LuminaHub-0.6.4-x86_64.AppImage
+./LuminaHub-0.6.4-x86_64.AppImage
 ```
 
-Then start **LuminaHub** from the applications menu (or run `luminahub-gui`). It opens in its own
+Then start **Lumina Hub** from the applications menu (or run `luminahub-gui`). It opens in its own
 window, not in a browser.
 
-For that native window LuminaHub uses GTK + WebKit, which every GNOME desktop already has: GTK 3 with
-WebKit2 4.1 or 4.0, or GTK 4 with WebKit 6.0. If none of them is installed, LuminaHub opens a
+For that native window Lumina Hub uses GTK + WebKit, which every GNOME desktop already has: GTK 3 with
+WebKit2 4.1 or 4.0, or GTK 4 with WebKit 6.0. If none of them is installed, Lumina Hub opens a
 Chromium app window, then Firefox, then your default browser.
 
 ## Why it feels faster than GNOME Software
@@ -96,7 +96,7 @@ Chromium app window, then Firefox, then your default browser.
   what is available on your machine, and why one is not. The repository is the default when it has
   the app.
 - **Install** asks for your password through the desktop's own polkit dialog (or `sudo`), then
-  streams the package manager's output and progress straight into the app. No polkit agent? LuminaHub
+  streams the package manager's output and progress straight into the app. No polkit agent? Lumina Hub
   offers *Install in a terminal*, which opens a terminal window for the password. Every source also
   shows the exact command so you can always copy it.
 - **Set up Flatpak** appears when an app is Flathub-only and Flatpak is missing: one click installs
