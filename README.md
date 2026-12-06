@@ -23,7 +23,7 @@ Debian / Ubuntu, as a normal package from the LuminaHub repository (recommended 
 with `sudo apt upgrade`):
 
 ```sh
-echo "deb [trusted=yes] https://devakhilus.github.io/luminahub/ ./" | sudo tee /etc/apt/sources.list.d/luminahub.list
+echo "deb [trusted=yes] https://github.com/devakhilus/luminahub/releases/latest/download ./" | sudo tee /etc/apt/sources.list.d/luminahub.list
 sudo apt update
 sudo apt install luminahub
 ```
