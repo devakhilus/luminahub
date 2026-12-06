@@ -1,0 +1,77 @@
+name: apt repository
+
+# Rebuilds the small apt repository that GitHub Pages serves at
+# https://devakhilus.github.io/luminahub/ every time a release is published, so
+# `sudo apt update && sudo apt install luminahub` picks the new build up without
+# anyone touching the page.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apt-repository
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Take the release's .deb files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p incoming
+          tag="${{ github.event.release.tag_name }}"
+          if [ -z "$tag" ]; then
+            tag="$(gh release view --json tagName -q .tagName)"
+          fi
+          echo "release: $tag"
+          gh release download "$tag" --pattern '*.deb' --dir incoming
+          ls -l incoming
+
+      - name: Collect the published repository branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git clone --quiet --branch gh-pages --single-branch \
+              "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" public
+          else
+            mkdir public
+            git -C public init --quiet
+            git -C public checkout --quiet -b gh-pages
+            git -C public remote add origin \
+              "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+
+      - name: Rebuild the repository files
+        run: |
+          set -eu
+          python3 packaging/make-apt-repo.py \
+            --debs incoming \
+            --out public \
+            --base-url "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+
+      - name: Publish to gh-pages
+        run: |
+          set -eu
+          cd public
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "repository already up to date"
+            exit 0
+          fi
+          git commit --quiet -m "apt repository: ${GITHUB_REF_NAME:-refresh}"
+          git push --force origin HEAD:gh-pages

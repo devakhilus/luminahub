@@ -19,7 +19,19 @@ Red Hat / Fedora / Rocky / Alma / openSUSE:
 sudo dnf install ./luminahub-0.6.3-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.6.3-1.x86_64.rpm
 ```
 
-Debian / Ubuntu:
+Debian / Ubuntu, as a normal package from the LuminaHub repository (recommended — updates arrive
+with `sudo apt upgrade`):
+
+```sh
+echo "deb [trusted=yes] https://devakhilus.github.io/luminahub/ ./" | sudo tee /etc/apt/sources.list.d/luminahub.list
+sudo apt update
+sudo apt install luminahub
+```
+
+The repository is rebuilt from every release automatically, so it always carries the newest
+version. Remove it again with `sudo rm /etc/apt/sources.list.d/luminahub.list`.
+
+Debian / Ubuntu, from a downloaded file:
 
 ```sh
 sudo apt install ./luminahub_0.6.3_amd64.deb
