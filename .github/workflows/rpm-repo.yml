@@ -96,7 +96,8 @@ jobs:
           } > public/luminahub.repo
           cat public/luminahub.repo
 
-          createrepo_c --quiet --database --pretty public
+          # gzip keeps the metadata readable for older dnf/yum; zstd is only in newer ones.
+          createrepo_c --quiet --database --pretty --general-compress-type=gz public
           ls -l public public/repodata
           cat public/repodata/repomd.xml
 
