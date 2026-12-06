@@ -9,8 +9,18 @@
     "glyph": "Fx",
     "featured": true,
     "flatpak": "org.mozilla.firefox",
-    "pkgs": { "dnf": "firefox", "apt": "firefox", "pacman": "firefox", "zypper": "MozillaFirefox", "apk": "firefox" },
-    "homepage": "https://www.mozilla.org/firefox/"
+    "pkgs": {
+      "dnf": "firefox",
+      "apt": "firefox",
+      "pacman": "firefox",
+      "zypper": "MozillaFirefox",
+      "apk": "firefox"
+    },
+    "homepage": "https://www.mozilla.org/firefox/",
+    "shots": [
+      "firefox-1.webp",
+      "firefox-2.webp"
+    ]
   },
   {
     "id": "chromium",
@@ -21,8 +31,15 @@
     "color": "#4285f4",
     "glyph": "Ch",
     "flatpak": "org.chromium.Chromium",
-    "pkgs": { "dnf": "chromium", "apt": "chromium", "pacman": "chromium" },
-    "homepage": "https://www.chromium.org/"
+    "pkgs": {
+      "dnf": "chromium",
+      "apt": "chromium",
+      "pacman": "chromium"
+    },
+    "homepage": "https://www.chromium.org/",
+    "shots": [
+      "chromium-1.webp"
+    ]
   },
   {
     "id": "brave",
@@ -33,8 +50,16 @@
     "color": "#fb542b",
     "glyph": "Br",
     "flatpak": "com.brave.Browser",
-    "pkgs": { "dnf": "brave-browser", "apt": "brave-browser", "pacman": "brave-bin" },
-    "homepage": "https://brave.com/"
+    "pkgs": {
+      "dnf": "brave-browser",
+      "apt": "brave-browser",
+      "pacman": "brave-bin"
+    },
+    "homepage": "https://brave.com/",
+    "shots": [
+      "brave-1.webp",
+      "brave-2.webp"
+    ]
   },
   {
     "id": "thunderbird",
@@ -45,8 +70,17 @@
     "color": "#0a84ff",
     "glyph": "Tb",
     "flatpak": "org.mozilla.Thunderbird",
-    "pkgs": { "dnf": "thunderbird", "apt": "thunderbird", "pacman": "thunderbird", "zypper": "MozillaThunderbird" },
-    "homepage": "https://www.thunderbird.net/"
+    "pkgs": {
+      "dnf": "thunderbird",
+      "apt": "thunderbird",
+      "pacman": "thunderbird",
+      "zypper": "MozillaThunderbird"
+    },
+    "homepage": "https://www.thunderbird.net/",
+    "shots": [
+      "thunderbird-1.webp",
+      "thunderbird-2.webp"
+    ]
   },
   {
     "id": "telegram",
@@ -57,8 +91,16 @@
     "color": "#2aabee",
     "glyph": "Tg",
     "flatpak": "org.telegram.desktop",
-    "pkgs": { "dnf": "telegram-desktop", "apt": "telegram-desktop", "pacman": "telegram-desktop" },
-    "homepage": "https://telegram.org/"
+    "pkgs": {
+      "dnf": "telegram-desktop",
+      "apt": "telegram-desktop",
+      "pacman": "telegram-desktop"
+    },
+    "homepage": "https://telegram.org/",
+    "shots": [
+      "telegram-1.webp",
+      "telegram-2.webp"
+    ]
   },
   {
     "id": "signal",
@@ -69,7 +111,10 @@
     "color": "#3a76f0",
     "glyph": "Si",
     "flatpak": "org.signal.Signal",
-    "homepage": "https://signal.org/"
+    "homepage": "https://signal.org/",
+    "shots": [
+      "signal-1.webp"
+    ]
   },
   {
     "id": "element",
@@ -80,8 +125,15 @@
     "color": "#0dbd8b",
     "glyph": "El",
     "flatpak": "im.riot.Riot",
-    "pkgs": { "dnf": "element-desktop", "apt": "element-desktop", "pacman": "element-desktop" },
-    "homepage": "https://element.io/"
+    "pkgs": {
+      "dnf": "element-desktop",
+      "apt": "element-desktop",
+      "pacman": "element-desktop"
+    },
+    "homepage": "https://element.io/",
+    "shots": [
+      "element-1.webp"
+    ]
   },
   {
     "id": "discord",
@@ -92,7 +144,11 @@
     "color": "#5865f2",
     "glyph": "Dc",
     "flatpak": "com.discordapp.Discord",
-    "homepage": "https://discord.com/"
+    "homepage": "https://discord.com/",
+    "shots": [
+      "discord-1.webp",
+      "discord-2.webp"
+    ]
   },
   {
     "id": "slack",
@@ -103,7 +159,11 @@
     "color": "#611f69",
     "glyph": "Sl",
     "flatpak": "com.slack.Slack",
-    "homepage": "https://slack.com/"
+    "homepage": "https://slack.com/",
+    "shots": [
+      "slack-1.webp",
+      "slack-2.webp"
+    ]
   },
   {
     "id": "zoom",
@@ -114,7 +174,11 @@
     "color": "#2d8cff",
     "glyph": "Zm",
     "flatpak": "us.zoom.Zoom",
-    "homepage": "https://zoom.us/"
+    "homepage": "https://zoom.us/",
+    "shots": [
+      "zoom-1.webp",
+      "zoom-2.webp"
+    ]
   },
   {
     "id": "vlc",
@@ -126,8 +190,18 @@
     "glyph": "Vl",
     "featured": true,
     "flatpak": "org.videolan.VLC",
-    "pkgs": { "dnf": "vlc", "apt": "vlc", "pacman": "vlc", "zypper": "vlc", "apk": "vlc" },
-    "homepage": "https://www.videolan.org/vlc/"
+    "pkgs": {
+      "dnf": "vlc",
+      "apt": "vlc",
+      "pacman": "vlc",
+      "zypper": "vlc",
+      "apk": "vlc"
+    },
+    "homepage": "https://www.videolan.org/vlc/",
+    "shots": [
+      "vlc-1.webp",
+      "vlc-2.webp"
+    ]
   },
   {
     "id": "mpv",
@@ -138,8 +212,16 @@
     "color": "#a855f7",
     "glyph": "Mp",
     "flatpak": "io.mpv.Mpv",
-    "pkgs": { "dnf": "mpv", "apt": "mpv", "pacman": "mpv", "zypper": "mpv" },
-    "homepage": "https://mpv.io/"
+    "pkgs": {
+      "dnf": "mpv",
+      "apt": "mpv",
+      "pacman": "mpv",
+      "zypper": "mpv"
+    },
+    "homepage": "https://mpv.io/",
+    "shots": [
+      "mpv-1.webp"
+    ]
   },
   {
     "id": "spotify",
@@ -150,7 +232,11 @@
     "color": "#1db954",
     "glyph": "Sp",
     "flatpak": "com.spotify.Client",
-    "homepage": "https://open.spotify.com/"
+    "homepage": "https://open.spotify.com/",
+    "shots": [
+      "spotify-1.webp",
+      "spotify-2.webp"
+    ]
   },
   {
     "id": "audacity",
@@ -161,8 +247,16 @@
     "color": "#1f6cb0",
     "glyph": "Au",
     "flatpak": "org.audacityteam.Audacity",
-    "pkgs": { "dnf": "audacity", "apt": "audacity", "pacman": "audacity", "zypper": "audacity" },
-    "homepage": "https://www.audacityteam.org/"
+    "pkgs": {
+      "dnf": "audacity",
+      "apt": "audacity",
+      "pacman": "audacity",
+      "zypper": "audacity"
+    },
+    "homepage": "https://www.audacityteam.org/",
+    "shots": [
+      "audacity-1.webp"
+    ]
   },
   {
     "id": "kdenlive",
@@ -173,8 +267,17 @@
     "color": "#4aa8e0",
     "glyph": "Kd",
     "flatpak": "org.kde.kdenlive",
-    "pkgs": { "dnf": "kdenlive", "apt": "kdenlive", "pacman": "kdenlive", "zypper": "kdenlive" },
-    "homepage": "https://kdenlive.org/"
+    "pkgs": {
+      "dnf": "kdenlive",
+      "apt": "kdenlive",
+      "pacman": "kdenlive",
+      "zypper": "kdenlive"
+    },
+    "homepage": "https://kdenlive.org/",
+    "shots": [
+      "kdenlive-1.webp",
+      "kdenlive-2.webp"
+    ]
   },
   {
     "id": "shotcut",
@@ -185,8 +288,16 @@
     "color": "#f5a623",
     "glyph": "Sc",
     "flatpak": "org.shotcut.Shotcut",
-    "pkgs": { "dnf": "shotcut", "apt": "shotcut", "pacman": "shotcut" },
-    "homepage": "https://shotcut.org/"
+    "pkgs": {
+      "dnf": "shotcut",
+      "apt": "shotcut",
+      "pacman": "shotcut"
+    },
+    "homepage": "https://shotcut.org/",
+    "shots": [
+      "shotcut-1.webp",
+      "shotcut-2.webp"
+    ]
   },
   {
     "id": "obs-studio",
@@ -198,8 +309,16 @@
     "glyph": "OB",
     "featured": true,
     "flatpak": "com.obsproject.Studio",
-    "pkgs": { "dnf": "obs-studio", "apt": "obs-studio", "pacman": "obs-studio", "zypper": "obs-studio" },
-    "homepage": "https://obsproject.com/"
+    "pkgs": {
+      "dnf": "obs-studio",
+      "apt": "obs-studio",
+      "pacman": "obs-studio",
+      "zypper": "obs-studio"
+    },
+    "homepage": "https://obsproject.com/",
+    "shots": [
+      "obs-studio-1.webp"
+    ]
   },
   {
     "id": "gimp",
@@ -211,8 +330,18 @@
     "glyph": "Gi",
     "featured": true,
     "flatpak": "org.gimp.GIMP",
-    "pkgs": { "dnf": "gimp", "apt": "gimp", "pacman": "gimp", "zypper": "gimp", "apk": "gimp" },
-    "homepage": "https://www.gimp.org/"
+    "pkgs": {
+      "dnf": "gimp",
+      "apt": "gimp",
+      "pacman": "gimp",
+      "zypper": "gimp",
+      "apk": "gimp"
+    },
+    "homepage": "https://www.gimp.org/",
+    "shots": [
+      "gimp-1.webp",
+      "gimp-2.webp"
+    ]
   },
   {
     "id": "krita",
@@ -223,8 +352,17 @@
     "color": "#e07c34",
     "glyph": "Kr",
     "flatpak": "org.kde.krita",
-    "pkgs": { "dnf": "krita", "apt": "krita", "pacman": "krita", "zypper": "krita" },
-    "homepage": "https://krita.org/"
+    "pkgs": {
+      "dnf": "krita",
+      "apt": "krita",
+      "pacman": "krita",
+      "zypper": "krita"
+    },
+    "homepage": "https://krita.org/",
+    "shots": [
+      "krita-1.webp",
+      "krita-2.webp"
+    ]
   },
   {
     "id": "inkscape",
@@ -235,8 +373,17 @@
     "color": "#1a1a2e",
     "glyph": "In",
     "flatpak": "org.inkscape.Inkscape",
-    "pkgs": { "dnf": "inkscape", "apt": "inkscape", "pacman": "inkscape", "zypper": "inkscape" },
-    "homepage": "https://inkscape.org/"
+    "pkgs": {
+      "dnf": "inkscape",
+      "apt": "inkscape",
+      "pacman": "inkscape",
+      "zypper": "inkscape"
+    },
+    "homepage": "https://inkscape.org/",
+    "shots": [
+      "inkscape-1.webp",
+      "inkscape-2.webp"
+    ]
   },
   {
     "id": "blender",
@@ -248,8 +395,17 @@
     "glyph": "Bl",
     "featured": true,
     "flatpak": "org.blender.Blender",
-    "pkgs": { "dnf": "blender", "apt": "blender", "pacman": "blender", "zypper": "blender" },
-    "homepage": "https://www.blender.org/"
+    "pkgs": {
+      "dnf": "blender",
+      "apt": "blender",
+      "pacman": "blender",
+      "zypper": "blender"
+    },
+    "homepage": "https://www.blender.org/",
+    "shots": [
+      "blender-1.webp",
+      "blender-2.webp"
+    ]
   },
   {
     "id": "darktable",
@@ -260,8 +416,17 @@
     "color": "#3a3a3a",
     "glyph": "Dt",
     "flatpak": "org.darktable.Darktable",
-    "pkgs": { "dnf": "darktable", "apt": "darktable", "pacman": "darktable", "zypper": "darktable" },
-    "homepage": "https://www.darktable.org/"
+    "pkgs": {
+      "dnf": "darktable",
+      "apt": "darktable",
+      "pacman": "darktable",
+      "zypper": "darktable"
+    },
+    "homepage": "https://www.darktable.org/",
+    "shots": [
+      "darktable-1.webp",
+      "darktable-2.webp"
+    ]
   },
   {
     "id": "scribus",
@@ -272,8 +437,16 @@
     "color": "#b91c1c",
     "glyph": "Sr",
     "flatpak": "net.scribus.Scribus",
-    "pkgs": { "dnf": "scribus", "apt": "scribus", "pacman": "scribus" },
-    "homepage": "https://www.scribus.net/"
+    "pkgs": {
+      "dnf": "scribus",
+      "apt": "scribus",
+      "pacman": "scribus"
+    },
+    "homepage": "https://www.scribus.net/",
+    "shots": [
+      "scribus-1.webp",
+      "scribus-2.webp"
+    ]
   },
   {
     "id": "libreoffice",
@@ -285,8 +458,18 @@
     "glyph": "Lo",
     "featured": true,
     "flatpak": "org.libreoffice.LibreOffice",
-    "pkgs": { "dnf": "libreoffice", "apt": "libreoffice", "pacman": "libreoffice-fresh", "zypper": "libreoffice", "apk": "libreoffice" },
-    "homepage": "https://www.libreoffice.org/"
+    "pkgs": {
+      "dnf": "libreoffice",
+      "apt": "libreoffice",
+      "pacman": "libreoffice-fresh",
+      "zypper": "libreoffice",
+      "apk": "libreoffice"
+    },
+    "homepage": "https://www.libreoffice.org/",
+    "shots": [
+      "libreoffice-1.webp",
+      "libreoffice-2.webp"
+    ]
   },
   {
     "id": "onlyoffice",
@@ -297,7 +480,11 @@
     "color": "#ff6f3d",
     "glyph": "ON",
     "flatpak": "org.onlyoffice.desktopeditors",
-    "homepage": "https://www.onlyoffice.com/"
+    "homepage": "https://www.onlyoffice.com/",
+    "shots": [
+      "onlyoffice-1.webp",
+      "onlyoffice-2.webp"
+    ]
   },
   {
     "id": "obsidian",
@@ -308,7 +495,11 @@
     "color": "#6f5bd6",
     "glyph": "Ob",
     "flatpak": "md.obsidian.Obsidian",
-    "homepage": "https://obsidian.md/"
+    "homepage": "https://obsidian.md/",
+    "shots": [
+      "obsidian-1.webp",
+      "obsidian-2.webp"
+    ]
   },
   {
     "id": "joplin",
@@ -319,7 +510,11 @@
     "color": "#1a6ec0",
     "glyph": "Jo",
     "flatpak": "net.cozic.joplin_desktop",
-    "homepage": "https://joplinapp.org/"
+    "homepage": "https://joplinapp.org/",
+    "shots": [
+      "joplin-1.webp",
+      "joplin-2.webp"
+    ]
   },
   {
     "id": "nextcloud",
@@ -330,8 +525,16 @@
     "color": "#0082c9",
     "glyph": "Nc",
     "flatpak": "com.nextcloud.desktopclient.nextcloud",
-    "pkgs": { "dnf": "nextcloud-client", "apt": "nextcloud-desktop", "pacman": "nextcloud-client", "zypper": "nextcloud-desktop" },
-    "homepage": "https://nextcloud.com/"
+    "pkgs": {
+      "dnf": "nextcloud-client",
+      "apt": "nextcloud-desktop",
+      "pacman": "nextcloud-client",
+      "zypper": "nextcloud-desktop"
+    },
+    "homepage": "https://nextcloud.com/",
+    "shots": [
+      "nextcloud-1.webp"
+    ]
   },
   {
     "id": "syncthing",
@@ -341,7 +544,12 @@
     "category": "Utilities",
     "color": "#0891b2",
     "glyph": "Sy",
-    "pkgs": { "dnf": "syncthing", "apt": "syncthing", "pacman": "syncthing", "zypper": "syncthing" },
+    "pkgs": {
+      "dnf": "syncthing",
+      "apt": "syncthing",
+      "pacman": "syncthing",
+      "zypper": "syncthing"
+    },
     "homepage": "https://syncthing.net/"
   },
   {
@@ -353,8 +561,17 @@
     "color": "#2f7d32",
     "glyph": "KP",
     "flatpak": "org.keepassxc.KeePassXC",
-    "pkgs": { "dnf": "keepassxc", "apt": "keepassxc", "pacman": "keepassxc", "zypper": "keepassxc" },
-    "homepage": "https://keepassxc.org/"
+    "pkgs": {
+      "dnf": "keepassxc",
+      "apt": "keepassxc",
+      "pacman": "keepassxc",
+      "zypper": "keepassxc"
+    },
+    "homepage": "https://keepassxc.org/",
+    "shots": [
+      "keepassxc-1.webp",
+      "keepassxc-2.webp"
+    ]
   },
   {
     "id": "bitwarden",
@@ -365,7 +582,10 @@
     "color": "#175ddc",
     "glyph": "Bw",
     "flatpak": "com.bitwarden.desktop",
-    "homepage": "https://bitwarden.com/"
+    "homepage": "https://bitwarden.com/",
+    "shots": [
+      "bitwarden-1.webp"
+    ]
   },
   {
     "id": "qbittorrent",
@@ -376,8 +596,17 @@
     "color": "#2f67b2",
     "glyph": "qB",
     "flatpak": "org.qbittorrent.qBittorrent",
-    "pkgs": { "dnf": "qbittorrent", "apt": "qbittorrent", "pacman": "qbittorrent", "zypper": "qbittorrent" },
-    "homepage": "https://www.qbittorrent.org/"
+    "pkgs": {
+      "dnf": "qbittorrent",
+      "apt": "qbittorrent",
+      "pacman": "qbittorrent",
+      "zypper": "qbittorrent"
+    },
+    "homepage": "https://www.qbittorrent.org/",
+    "shots": [
+      "qbittorrent-1.webp",
+      "qbittorrent-2.webp"
+    ]
   },
   {
     "id": "filezilla",
@@ -388,8 +617,16 @@
     "color": "#b91c1c",
     "glyph": "Fz",
     "flatpak": "org.filezillaproject.Filezilla",
-    "pkgs": { "dnf": "filezilla", "apt": "filezilla", "pacman": "filezilla", "zypper": "filezilla" },
-    "homepage": "https://filezilla-project.org/"
+    "pkgs": {
+      "dnf": "filezilla",
+      "apt": "filezilla",
+      "pacman": "filezilla",
+      "zypper": "filezilla"
+    },
+    "homepage": "https://filezilla-project.org/",
+    "shots": [
+      "filezilla-1.webp"
+    ]
   },
   {
     "id": "remmina",
@@ -400,8 +637,17 @@
     "color": "#1f4e79",
     "glyph": "Re",
     "flatpak": "org.remmina.Remmina",
-    "pkgs": { "dnf": "remmina", "apt": "remmina", "pacman": "remmina", "zypper": "remmina" },
-    "homepage": "https://remmina.org/"
+    "pkgs": {
+      "dnf": "remmina",
+      "apt": "remmina",
+      "pacman": "remmina",
+      "zypper": "remmina"
+    },
+    "homepage": "https://remmina.org/",
+    "shots": [
+      "remmina-1.webp",
+      "remmina-2.webp"
+    ]
   },
   {
     "id": "code",
@@ -413,8 +659,15 @@
     "glyph": "VS",
     "featured": true,
     "flatpak": "com.visualstudio.code",
-    "pkgs": { "dnf": "code", "apt": "code", "pacman": "code" },
-    "homepage": "https://code.visualstudio.com/"
+    "pkgs": {
+      "dnf": "code",
+      "apt": "code",
+      "pacman": "code"
+    },
+    "homepage": "https://code.visualstudio.com/",
+    "shots": [
+      "code-1.webp"
+    ]
   },
   {
     "id": "git",
@@ -424,7 +677,13 @@
     "category": "Development",
     "color": "#f05133",
     "glyph": "Git",
-    "pkgs": { "dnf": "git", "apt": "git", "pacman": "git", "zypper": "git", "apk": "git" },
+    "pkgs": {
+      "dnf": "git",
+      "apt": "git",
+      "pacman": "git",
+      "zypper": "git",
+      "apk": "git"
+    },
     "homepage": "https://git-scm.com/"
   },
   {
@@ -435,7 +694,13 @@
     "category": "Development",
     "color": "#3c873a",
     "glyph": "Js",
-    "pkgs": { "dnf": "nodejs", "apt": "nodejs", "pacman": "nodejs", "zypper": "nodejs", "apk": "nodejs" },
+    "pkgs": {
+      "dnf": "nodejs",
+      "apt": "nodejs",
+      "pacman": "nodejs",
+      "zypper": "nodejs",
+      "apk": "nodejs"
+    },
     "homepage": "https://nodejs.org/"
   },
   {
@@ -446,7 +711,13 @@
     "category": "Development",
     "color": "#3776ab",
     "glyph": "Py",
-    "pkgs": { "dnf": "python3", "apt": "python3", "pacman": "python", "zypper": "python3", "apk": "python3" },
+    "pkgs": {
+      "dnf": "python3",
+      "apt": "python3",
+      "pacman": "python",
+      "zypper": "python3",
+      "apk": "python3"
+    },
     "homepage": "https://www.python.org/"
   },
   {
@@ -457,7 +728,13 @@
     "category": "Development",
     "color": "#892ca0",
     "glyph": "Pd",
-    "pkgs": { "dnf": "podman", "apt": "podman", "pacman": "podman", "zypper": "podman", "apk": "podman" },
+    "pkgs": {
+      "dnf": "podman",
+      "apt": "podman",
+      "pacman": "podman",
+      "zypper": "podman",
+      "apk": "podman"
+    },
     "homepage": "https://podman.io/"
   },
   {
@@ -469,8 +746,16 @@
     "color": "#478cbf",
     "glyph": "Gd",
     "flatpak": "org.godotengine.Godot",
-    "pkgs": { "dnf": "godot", "apt": "godot3", "pacman": "godot" },
-    "homepage": "https://godotengine.org/"
+    "pkgs": {
+      "dnf": "godot",
+      "apt": "godot3",
+      "pacman": "godot"
+    },
+    "homepage": "https://godotengine.org/",
+    "shots": [
+      "godot-1.webp",
+      "godot-2.webp"
+    ]
   },
   {
     "id": "dbeaver",
@@ -481,8 +766,16 @@
     "color": "#3a2a5c",
     "glyph": "DB",
     "flatpak": "io.dbeaver.DBeaverCommunity",
-    "pkgs": { "dnf": "dbeaver-community", "apt": "dbeaver-ce", "pacman": "dbeaver" },
-    "homepage": "https://dbeaver.io/"
+    "pkgs": {
+      "dnf": "dbeaver-community",
+      "apt": "dbeaver-ce",
+      "pacman": "dbeaver"
+    },
+    "homepage": "https://dbeaver.io/",
+    "shots": [
+      "dbeaver-1.webp",
+      "dbeaver-2.webp"
+    ]
   },
   {
     "id": "android-studio",
@@ -493,7 +786,11 @@
     "color": "#3ddc84",
     "glyph": "As",
     "flatpak": "com.google.AndroidStudio",
-    "homepage": "https://developer.android.com/studio"
+    "homepage": "https://developer.android.com/studio",
+    "shots": [
+      "android-studio-1.webp",
+      "android-studio-2.webp"
+    ]
   },
   {
     "id": "wireshark",
@@ -503,7 +800,12 @@
     "category": "Utilities",
     "color": "#1679a7",
     "glyph": "Ws",
-    "pkgs": { "dnf": "wireshark", "apt": "wireshark", "pacman": "wireshark-qt", "zypper": "wireshark" },
+    "pkgs": {
+      "dnf": "wireshark",
+      "apt": "wireshark",
+      "pacman": "wireshark-qt",
+      "zypper": "wireshark"
+    },
     "homepage": "https://www.wireshark.org/"
   },
   {
@@ -515,7 +817,11 @@
     "color": "#1f6feb",
     "glyph": "Ts",
     "flatpak": "com.github.teejeezy.Timeshift",
-    "pkgs": { "dnf": "timeshift", "apt": "timeshift", "pacman": "timeshift" },
+    "pkgs": {
+      "dnf": "timeshift",
+      "apt": "timeshift",
+      "pacman": "timeshift"
+    },
     "homepage": "https://github.com/linuxmint/timeshift"
   },
   {
@@ -527,7 +833,12 @@
     "color": "#2e7d32",
     "glyph": "Gp",
     "flatpak": "org.gnome.GParted",
-    "pkgs": { "dnf": "gparted", "apt": "gparted", "pacman": "gparted", "zypper": "gparted" },
+    "pkgs": {
+      "dnf": "gparted",
+      "apt": "gparted",
+      "pacman": "gparted",
+      "zypper": "gparted"
+    },
     "homepage": "https://gparted.org/"
   },
   {
@@ -539,7 +850,11 @@
     "color": "#3584e4",
     "glyph": "Fs",
     "flatpak": "com.github.tchx84.Flatseal",
-    "homepage": "https://github.com/tchx84/Flatseal"
+    "homepage": "https://github.com/tchx84/Flatseal",
+    "shots": [
+      "flatseal-1.webp",
+      "flatseal-2.webp"
+    ]
   },
   {
     "id": "extension-manager",
@@ -550,7 +865,11 @@
     "color": "#9141ac",
     "glyph": "Ex",
     "flatpak": "com.mattjakeman.ExtensionManager",
-    "homepage": "https://github.com/mjakeman/extension-manager"
+    "homepage": "https://github.com/mjakeman/extension-manager",
+    "shots": [
+      "extension-manager-1.webp",
+      "extension-manager-2.webp"
+    ]
   },
   {
     "id": "missioncenter",
@@ -561,7 +880,11 @@
     "color": "#e5a50a",
     "glyph": "Mc",
     "flatpak": "io.missioncenter.MissionCenter",
-    "homepage": "https://missioncenter.io/"
+    "homepage": "https://missioncenter.io/",
+    "shots": [
+      "missioncenter-1.webp",
+      "missioncenter-2.webp"
+    ]
   },
   {
     "id": "virtualbox",
@@ -572,7 +895,11 @@
     "color": "#2f61a7",
     "glyph": "Vb",
     "flatpak": "org.virtualbox.VirtualBox",
-    "pkgs": { "dnf": "VirtualBox", "apt": "virtualbox", "pacman": "virtualbox" },
+    "pkgs": {
+      "dnf": "VirtualBox",
+      "apt": "virtualbox",
+      "pacman": "virtualbox"
+    },
     "homepage": "https://www.virtualbox.org/"
   },
   {
@@ -585,8 +912,16 @@
     "glyph": "St",
     "featured": true,
     "flatpak": "com.valvesoftware.Steam",
-    "pkgs": { "dnf": "steam", "apt": "steam", "pacman": "steam" },
-    "homepage": "https://store.steampowered.com/"
+    "pkgs": {
+      "dnf": "steam",
+      "apt": "steam",
+      "pacman": "steam"
+    },
+    "homepage": "https://store.steampowered.com/",
+    "shots": [
+      "steam-1.webp",
+      "steam-2.webp"
+    ]
   },
   {
     "id": "heroic",
@@ -597,7 +932,11 @@
     "color": "#7b2cbf",
     "glyph": "Hg",
     "flatpak": "com.heroicgameslauncher.hgl",
-    "homepage": "https://heroicgameslauncher.com/"
+    "homepage": "https://heroicgameslauncher.com/",
+    "shots": [
+      "heroic-1.webp",
+      "heroic-2.webp"
+    ]
   },
   {
     "id": "lutris",
@@ -608,8 +947,15 @@
     "color": "#ff9900",
     "glyph": "Lu",
     "flatpak": "net.lutris.Lutris",
-    "pkgs": { "dnf": "lutris", "apt": "lutris", "pacman": "lutris" },
-    "homepage": "https://lutris.net/"
+    "pkgs": {
+      "dnf": "lutris",
+      "apt": "lutris",
+      "pacman": "lutris"
+    },
+    "homepage": "https://lutris.net/",
+    "shots": [
+      "lutris-1.webp"
+    ]
   },
   {
     "id": "bottles",
@@ -620,7 +966,11 @@
     "color": "#1f6feb",
     "glyph": "Bo",
     "flatpak": "com.usebottles.bottles",
-    "homepage": "https://usebottles.com/"
+    "homepage": "https://usebottles.com/",
+    "shots": [
+      "bottles-1.webp",
+      "bottles-2.webp"
+    ]
   },
   {
     "id": "kodi",
@@ -631,8 +981,16 @@
     "color": "#17b2e7",
     "glyph": "Ko",
     "flatpak": "tv.kodi.Kodi",
-    "pkgs": { "dnf": "kodi", "apt": "kodi", "pacman": "kodi" },
-    "homepage": "https://kodi.tv/"
+    "pkgs": {
+      "dnf": "kodi",
+      "apt": "kodi",
+      "pacman": "kodi"
+    },
+    "homepage": "https://kodi.tv/",
+    "shots": [
+      "kodi-1.webp",
+      "kodi-2.webp"
+    ]
   },
   {
     "id": "handbrake",
@@ -643,8 +1001,16 @@
     "color": "#1a9e4b",
     "glyph": "Hb",
     "flatpak": "fr.handbrake.ghb",
-    "pkgs": { "dnf": "handbrake-gui", "apt": "handbrake-gtk", "pacman": "handbrake" },
-    "homepage": "https://handbrake.fr/"
+    "pkgs": {
+      "dnf": "handbrake-gui",
+      "apt": "handbrake-gtk",
+      "pacman": "handbrake"
+    },
+    "homepage": "https://handbrake.fr/",
+    "shots": [
+      "handbrake-1.webp",
+      "handbrake-2.webp"
+    ]
   },
   {
     "id": "celluloid",
@@ -655,8 +1021,16 @@
     "color": "#3584e4",
     "glyph": "Ce",
     "flatpak": "io.github.celluloid_player.Celluloid",
-    "pkgs": { "dnf": "celluloid", "apt": "celluloid", "pacman": "celluloid" },
-    "homepage": "https://celluloid-player.github.io/"
+    "pkgs": {
+      "dnf": "celluloid",
+      "apt": "celluloid",
+      "pacman": "celluloid"
+    },
+    "homepage": "https://celluloid-player.github.io/",
+    "shots": [
+      "celluloid-1.webp",
+      "celluloid-2.webp"
+    ]
   },
   {
     "id": "gnucash",
@@ -667,8 +1041,17 @@
     "color": "#6b4f2a",
     "glyph": "Gn",
     "flatpak": "org.gnucash.GnuCash",
-    "pkgs": { "dnf": "gnucash", "apt": "gnucash", "pacman": "gnucash", "zypper": "gnucash" },
-    "homepage": "https://www.gnucash.org/"
+    "pkgs": {
+      "dnf": "gnucash",
+      "apt": "gnucash",
+      "pacman": "gnucash",
+      "zypper": "gnucash"
+    },
+    "homepage": "https://www.gnucash.org/",
+    "shots": [
+      "gnucash-1.webp",
+      "gnucash-2.webp"
+    ]
   },
   {
     "id": "okular",
@@ -679,8 +1062,17 @@
     "color": "#4b7bb5",
     "glyph": "Ok",
     "flatpak": "org.kde.okular",
-    "pkgs": { "dnf": "okular", "apt": "okular", "pacman": "okular", "zypper": "okular" },
-    "homepage": "https://okular.kde.org/"
+    "pkgs": {
+      "dnf": "okular",
+      "apt": "okular",
+      "pacman": "okular",
+      "zypper": "okular"
+    },
+    "homepage": "https://okular.kde.org/",
+    "shots": [
+      "okular-1.webp",
+      "okular-2.webp"
+    ]
   },
   {
     "id": "gnome-calendar",
@@ -690,7 +1082,12 @@
     "category": "Productivity",
     "color": "#e01b24",
     "glyph": "Ca",
-    "pkgs": { "dnf": "gnome-calendar", "apt": "gnome-calendar", "pacman": "gnome-calendar", "zypper": "gnome-calendar" },
+    "pkgs": {
+      "dnf": "gnome-calendar",
+      "apt": "gnome-calendar",
+      "pacman": "gnome-calendar",
+      "zypper": "gnome-calendar"
+    },
     "homepage": "https://apps.gnome.org/Calendar/"
   }
 ]

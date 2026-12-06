@@ -1053,7 +1053,12 @@ function cardNode(app) {
   const body = el('div', 'card-body');
   const h = el('h3', null, app.name);
   const tag = el('p', 'tag', app.tagline);
-  body.appendChild(h);
+  const titleRow = el('div', 'title-row');
+  titleRow.appendChild(h);
+  // The pill in the footer already says "Installed"; the badge only has to speak up
+  // when that footer has turned into an Update button.
+  if (app.installed && updateForApp(app)) titleRow.appendChild(el('span', 'card-flag', 'Installed'));
+  body.appendChild(titleRow);
   body.appendChild(tag);
   top.appendChild(body);
   card.appendChild(top);
@@ -1069,7 +1074,13 @@ function cardNode(app) {
   }
 
   const foot = el('div', 'card-foot');
-  foot.appendChild(el('span', 'src', app.source));
+  const meta = el('div', 'card-meta');
+  meta.appendChild(el('span', 'src', app.source));
+  if (app.size_label) {
+    meta.appendChild(el('span', 'sep', '·'));
+    meta.appendChild(el('span', 'size', app.size_label));
+  }
+  foot.appendChild(meta);
   foot.appendChild(actionNode(app));
   card.appendChild(foot);
   return card;
@@ -1156,8 +1167,10 @@ function openDetail(app) {
   meta.textContent = '';
   meta.appendChild(el('span', 'chip', app.category));
   meta.appendChild(el('span', 'chip', app.installed ? 'Installed' : 'Ready to install'));
+  if (app.size_label) meta.appendChild(el('span', 'chip', app.size_label + ' on disk'));
 
   renderSourcePicker(app);
+  renderShots(app);
   renderDetailActions(app, $('d-actions'));
 
   const foot = $('d-foot');
@@ -1174,6 +1187,40 @@ function openDetail(app) {
   renderDetailJob(app);
   const dlg = $('detail');
   if (!dlg.open) dlg.showModal();
+}
+
+// The real screenshots of the app, big at the top and switchable underneath.
+function renderShots(app) {
+  const box = $('d-shots');
+  const main = $('d-shot-main');
+  const thumbs = $('d-shot-thumbs');
+  const list = app.shots || [];
+  box.hidden = list.length === 0;
+  thumbs.textContent = '';
+  if (!list.length) {
+    main.removeAttribute('src');
+    main.alt = '';
+    return;
+  }
+  main.src = '/shots/' + list[0];
+  main.alt = `Screenshot of ${app.name}`;
+  list.forEach((name, index) => {
+    const thumb = el('button', 'shot-thumb' + (index === 0 ? ' active' : ''));
+    thumb.type = 'button';
+    thumb.title = `Screenshot ${index + 1}`;
+    thumb.setAttribute('aria-label', `Screenshot ${index + 1} of ${app.name}`);
+    const img = document.createElement('img');
+    img.src = '/shots/' + name;
+    img.alt = '';
+    img.loading = 'lazy';
+    thumb.appendChild(img);
+    thumb.addEventListener('click', () => {
+      main.src = '/shots/' + name;
+      for (const other of thumbs.children) other.classList.remove('active');
+      thumb.classList.add('active');
+    });
+    thumbs.appendChild(thumb);
+  });
 }
 
 function renderDetailActions(app, actions) {

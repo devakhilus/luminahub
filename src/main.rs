@@ -27,6 +27,7 @@ const CATALOG_JSON: &str = include_str!("catalog.json");
 const FLATHUB_REPO: &str = "https://flathub.org/repo/flathub.flatpakrepo";
 
 mod builtin_icons;
+mod shots;
 
 // ---------------------------------------------------------------------------------------------
 // Catalog
@@ -64,6 +65,9 @@ struct Entry {
     pkgs: Pkgs,
     #[serde(default)]
     homepage: Option<String>,
+    /// Screenshots shipped with the store (`web/shots/`), shown in the detail window.
+    #[serde(default)]
+    shots: Vec<String>,
 }
 
 impl Pkgs {
@@ -379,6 +383,171 @@ fn collect_installed(env: &Environment) -> HashSet<String> {
     }
 
     set
+}
+
+fn run_text(prog: &str, args: &[String]) -> String {
+    Command::new(prog)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default()
+}
+
+/// Install size of each package, in bytes, straight from the package manager's metadata.
+///
+/// One subprocess for the whole catalogue: asking package by package would be slow, and the
+/// answer stays the same until the packages themselves change.
+fn collect_sizes(env: &Environment, names: &[String]) -> HashMap<String, u64> {
+    let mut map = HashMap::new();
+    if names.is_empty() {
+        return map;
+    }
+    match env.pm.as_str() {
+        "dnf" | "zypper" => {
+            let mut args: Vec<String> = vec![
+                "-q".into(),
+                "--color=never".into(),
+                "repoquery".into(),
+                "--qf".into(),
+                "%{name} %{installsize}".into(),
+            ];
+            args.extend(names.iter().cloned());
+            parse_size_lines(&run_text("dnf", &args), &mut map);
+            if map.is_empty() {
+                // dnf5 spells the query format option differently.
+                let mut args: Vec<String> = vec![
+                    "-q".into(),
+                    "--color=never".into(),
+                    "repoquery".into(),
+                    "--queryformat".into(),
+                    "%{name} %{install_size}".into(),
+                ];
+                args.extend(names.iter().cloned());
+                parse_size_lines(&run_text("dnf", &args), &mut map);
+            }
+            if map.is_empty() {
+                // Whatever is already installed is always measured by rpm.
+                parse_size_lines(
+                    &run_text(
+                        "rpm",
+                        &["-qa".into(), "--qf".into(), "%{NAME} %{SIZE}\n".into()],
+                    ),
+                    &mut map,
+                );
+            }
+        }
+        "apt" => {
+            let mut args: Vec<String> = vec!["show".into()];
+            args.extend(names.iter().cloned());
+            parse_apt_sizes(&run_text("apt-cache", &args), &mut map);
+        }
+        "pacman" => {
+            let mut args: Vec<String> = vec!["-Si".into()];
+            args.extend(names.iter().cloned());
+            parse_pacman_sizes(&run_text("pacman", &args), &mut map);
+            if map.is_empty() {
+                let mut args: Vec<String> = vec!["-Qi".into()];
+                args.extend(names.iter().cloned());
+                parse_pacman_sizes(&run_text("pacman", &args), &mut map);
+            }
+        }
+        _ => {}
+    }
+    map
+}
+
+/// `name bytes` per line, the shape dnf and rpm answer in.
+fn parse_size_lines(text: &str, map: &mut HashMap<String, u64>) {
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(name), Some(size)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if let Ok(bytes) = size.parse::<u64>() {
+            if bytes > 0 {
+                map.entry(name.to_lowercase()).or_insert(bytes);
+            }
+        }
+    }
+}
+
+/// `apt-cache show` paragraphs: `Package:` followed by `Installed-Size:` in KiB.
+fn parse_apt_sizes(text: &str, map: &mut HashMap<String, u64>) {
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            current = None;
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "Package" => current = Some(value.to_lowercase()),
+            "Installed-Size" => {
+                if let (Some(name), Ok(kib)) = (current.clone(), value.parse::<u64>()) {
+                    map.entry(name).or_insert(kib * 1024);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `pacman -Si` / `-Qi` blocks: `Name :` and `Installed Size : 42.10 MiB`.
+fn parse_pacman_sizes(text: &str, map: &mut HashMap<String, u64>) {
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "Name" => current = Some(value.to_lowercase()),
+            "Installed Size" => {
+                if let (Some(name), Some(bytes)) = (current.clone(), parse_size_text(value)) {
+                    map.entry(name).or_insert(bytes);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// "42.10 MiB" -> bytes. Package managers mix up the units, so both are accepted.
+fn parse_size_text(text: &str) -> Option<u64> {
+    let mut parts = text.split_whitespace();
+    let number: f64 = parts.next()?.parse().ok()?;
+    let unit = parts.next().unwrap_or("B").to_lowercase();
+    let factor = match unit.as_str() {
+        "b" => 1.0,
+        "kib" => 1024.0,
+        "mib" => 1024.0 * 1024.0,
+        "gib" => 1024.0 * 1024.0 * 1024.0,
+        "kb" => 1000.0,
+        "mb" => 1_000_000.0,
+        "gb" => 1_000_000_000.0,
+        _ => return None,
+    };
+    Some((number * factor).round() as u64)
+}
+
+/// A size the way a person reads it: "48 MB", "1.2 GB".
+fn human_size(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_000_000.0;
+    if mb >= 1000.0 {
+        format!("{:.1} GB", mb / 1000.0)
+    } else if mb >= 10.0 {
+        format!("{:.0} MB", mb)
+    } else if mb >= 1.0 {
+        format!("{:.1} MB", mb)
+    } else if bytes >= 1000 {
+        format!("{:.0} kB", bytes as f64 / 1000.0)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2747,11 +2916,19 @@ fn icon_content_type(path: &Path) -> &'static str {
 // HTTP
 // ---------------------------------------------------------------------------------------------
 
+/// Install sizes are read from the package manager once and kept for a while: they only
+/// change when packages, not the app, are updated.
+struct SizeCache {
+    at: Instant,
+    map: HashMap<String, u64>,
+}
+
 struct State {
     env: Mutex<Environment>,
     catalog: Vec<Entry>,
     jobs: Jobs,
     installed: Mutex<Option<Cache>>,
+    sizes: Mutex<Option<SizeCache>>,
     search_cache: Mutex<HashMap<String, (Instant, serde_json::Value)>>,
     updates_cache: Mutex<Option<(Instant, serde_json::Value)>>,
     /// Every available package, read once in the background so search is instant.
@@ -2768,6 +2945,7 @@ impl State {
     fn refresh_env(&self) {
         *self.env.lock().unwrap() = detect_env();
         self.installed_now();
+        self.sizes_now();
         // A new repository or a new package manager means a new package list.
         *self.repo_index.lock().unwrap() = None;
     }
@@ -2794,6 +2972,32 @@ impl State {
 
     fn updates_now(&self) {
         *self.updates_cache.lock().unwrap() = None;
+    }
+
+    /// The install size of every package in the catalogue, in bytes, keyed by package name.
+    fn package_sizes(&self) -> HashMap<String, u64> {
+        let env = self.env();
+        let mut guard = self.sizes.lock().unwrap();
+        if let Some(cache) = guard.as_ref() {
+            if cache.at.elapsed() < Duration::from_secs(300) {
+                return cache.map.clone();
+            }
+        }
+        let names: Vec<String> = self
+            .catalog
+            .iter()
+            .filter_map(|e| e.pkgs.for_pm(&env.pm).cloned())
+            .collect();
+        let map = collect_sizes(&env, &names);
+        *guard = Some(SizeCache {
+            at: Instant::now(),
+            map: map.clone(),
+        });
+        map
+    }
+
+    fn sizes_now(&self) {
+        *self.sizes.lock().unwrap() = None;
     }
 }
 
@@ -2889,11 +3093,21 @@ fn app_sources(env: &Environment, entry: &Entry, installed: &HashSet<String>) ->
     out
 }
 
-fn response_for_app(entry: &Entry, installed: &HashSet<String>, env: &Environment) -> serde_json::Value {
+fn response_for_app(
+    entry: &Entry,
+    installed: &HashSet<String>,
+    env: &Environment,
+    sizes: &HashMap<String, u64>,
+) -> serde_json::Value {
     let sources = app_sources(env, entry, installed);
     let any_installed = sources
         .iter()
         .any(|s| s["installed"].as_bool().unwrap_or(false));
+    let size = entry
+        .pkgs
+        .for_pm(&env.pm)
+        .and_then(|pkg| sizes.get(&pkg.to_lowercase()).copied())
+        .unwrap_or(0);
     let available: Vec<String> = sources
         .iter()
         .filter(|s| s["available"].as_bool().unwrap_or(false))
@@ -2926,6 +3140,9 @@ fn response_for_app(entry: &Entry, installed: &HashSet<String>, env: &Environmen
         "available": !available.is_empty(),
         "installed": any_installed,
         "can_remove": any_installed,
+        "size": size,
+        "size_label": if size > 0 { human_size(size) } else { String::new() },
+        "shots": entry.shots,
     })
 }
 
@@ -2949,6 +3166,23 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
         }
         (Method::Get, "/app.js") => {
             let _ = request.respond(respond_text("application/javascript; charset=utf-8", APP_JS));
+        }
+        (Method::Get, p) if p.starts_with("/shots/") => {
+            // Screenshots travel inside the binary, so the gallery works offline too.
+            let name = &p["/shots/".len()..];
+            match shots::lookup(name) {
+                Some((_, data)) => {
+                    let _ = request.respond(respond_bytes(
+                        "image/webp",
+                        data.to_vec(),
+                        "public, max-age=604800",
+                    ));
+                }
+                None => {
+                    let _ = request
+                        .respond(respond_json(404, serde_json::json!({"error": "no screenshot"})));
+                }
+            }
         }
         (Method::Get, "/api/icon") => {
             // The artwork Lumina Hub ships for the app, or failing that the real icon the
@@ -2985,10 +3219,11 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
         (Method::Get, "/api/store") => {
             let env = state.env();
             let installed = state.installed();
+            let sizes = state.package_sizes();
             let apps: Vec<serde_json::Value> = state
                 .catalog
                 .iter()
-                .map(|e| response_for_app(e, &installed, &env))
+                .map(|e| response_for_app(e, &installed, &env, &sizes))
                 .collect();
             let mut categories: Vec<String> = state.catalog.iter().map(|e| e.category.clone()).collect();
             categories.sort();
@@ -3287,6 +3522,7 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
                     let mut argv = prefix;
                     argv.extend(parts.iter().cloned());
                     state.installed_now();
+                    state.sizes_now();
                     state.search_cache.lock().unwrap().clear();
                     let job = start_job(
                         &state.jobs,
@@ -3360,6 +3596,7 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
             match plan {
                 Some((command, label)) => {
                     state.installed_now();
+                    state.sizes_now();
                     let job = start_job(&state.jobs, &entry.id, action, command, label);
                     let _ = request.respond(respond_json(200, serde_json::json!(job)));
                 }
@@ -3438,6 +3675,7 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
                     argv.extend(parts);
                     state.updates_now();
                     state.installed_now();
+                    state.sizes_now();
                     let job = start_job(
                         &state.jobs,
                         if name.is_empty() { "__updates" } else { "__update" },
@@ -3706,6 +3944,7 @@ fn main() {
         catalog,
         jobs: Arc::new(Mutex::new(HashMap::new())),
         installed: Mutex::new(None),
+        sizes: Mutex::new(None),
         search_cache: Mutex::new(HashMap::new()),
         updates_cache: Mutex::new(None),
         repo_index: Mutex::new(None),
@@ -3718,6 +3957,7 @@ fn main() {
         let warm = state.clone();
         std::thread::spawn(move || {
             warm.installed();
+            warm.package_sizes();
         });
     }
 
@@ -3849,6 +4089,7 @@ mod tests {
                 ..Pkgs::default()
             },
             homepage: None,
+            shots: Vec::new(),
         }
     }
 
@@ -4346,6 +4587,7 @@ mod tests {
             flatpak: Some("org.mozilla.firefox".into()),
             pkgs: Pkgs::default(),
             homepage: None,
+            shots: Vec::new(),
         };
         let candidates = icon_candidates(&entry);
         assert!(candidates.contains(&"firefox".to_string()));
@@ -4353,5 +4595,59 @@ mod tests {
         assert!(!candidates.contains(&"mozilla".to_string()) || candidates.contains(&"mozilla".to_string()));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_read_in_the_units_people_use() {
+        assert_eq!(human_size(524_288), "524 kB");
+        assert_eq!(human_size(1_400_000), "1.4 MB");
+        assert_eq!(human_size(68_000_000), "68 MB");
+        assert_eq!(human_size(1_250_000_000), "1.2 GB");
+    }
+
+    #[test]
+    fn reads_sizes_from_every_package_manager() {
+        let mut dnf = HashMap::new();
+        parse_size_lines("firefox 151000000\ngimp 0\n", &mut dnf);
+        assert_eq!(dnf.get("firefox"), Some(&151_000_000));
+        assert_eq!(dnf.get("gimp"), None);
+
+        let mut apt = HashMap::new();
+        parse_apt_sizes(
+            "Package: firefox\nInstalled-Size: 250000\n\nPackage: gimp\nInstalled-Size: 100000\n\n",
+            &mut apt,
+        );
+        assert_eq!(apt.get("firefox"), Some(&256_000_000));
+        assert_eq!(apt.get("gimp"), Some(&102_400_000));
+
+        let mut pacman = HashMap::new();
+        parse_pacman_sizes(
+            "Name            : gimp\nInstalled Size  : 42.10 MiB\n",
+            &mut pacman,
+        );
+        assert_eq!(pacman.get("gimp"), Some(&44_145_050));
+    }
+
+    #[test]
+    fn every_screenshot_file_is_shipped_and_reachable() {
+        let catalog: Vec<Entry> = serde_json::from_str(CATALOG_JSON).unwrap();
+        let mut count = 0;
+        for entry in &catalog {
+            for shot in &entry.shots {
+                assert!(
+                    shots::lookup(shot).is_some(),
+                    "{} is listed for {} but not shipped",
+                    shot,
+                    entry.id
+                );
+                count += 1;
+            }
+        }
+        assert!(count > 40, "expected screenshots for most apps, found {count}");
     }
 }

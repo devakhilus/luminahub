@@ -28,7 +28,7 @@ Remove it again with `sudo rm /etc/yum.repos.d/luminahub.repo`.
 Red Hat / Fedora / Rocky / Alma / openSUSE, from a downloaded file:
 
 ```sh
-sudo dnf install ./luminahub-0.6.5-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.6.5-1.x86_64.rpm
+sudo dnf install ./luminahub-0.7.0-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.7.0-1.x86_64.rpm
 ```
 
 Debian / Ubuntu, as a normal package from the Lumina Hub repository (recommended — updates arrive
@@ -46,14 +46,14 @@ version. Remove it again with `sudo rm /etc/apt/sources.list.d/luminahub.list`.
 Debian / Ubuntu, from a downloaded file:
 
 ```sh
-sudo apt install ./luminahub_0.6.5_amd64.deb
+sudo apt install ./luminahub_0.7.0_amd64.deb
 ```
 
 Any distribution, no install at all (AppImage):
 
 ```sh
-chmod +x LuminaHub-0.6.5-x86_64.AppImage
-./LuminaHub-0.6.5-x86_64.AppImage
+chmod +x LuminaHub-0.7.0-x86_64.AppImage
+./LuminaHub-0.7.0-x86_64.AppImage
 ```
 
 Then start **Lumina Hub** from the applications menu (or run `luminahub-gui`). It opens in its own

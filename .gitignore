@@ -4,5 +4,3 @@ dist/
 *.rpm
 *.AppImage
 *.tar.gz
-__pycache__/
-*.pyc

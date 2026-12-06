@@ -946,3 +946,62 @@ body::before {
 .mode-dot[data-mode="light"] { background: #ffffff; }
 .mode-dot:hover { transform: scale(1.12); }
 .mode-dot.active { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18); }
+
+/* ----------------------------------------------------------- screenshots */
+
+.shots { margin: 0 0 18px; }
+
+.shot-main {
+  display: block;
+  width: 100%;
+  max-height: 250px;
+  object-fit: cover;
+  object-position: center top;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+
+.shot-thumbs {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.shot-thumb {
+  flex: 0 0 auto;
+  padding: 0;
+  line-height: 0;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: none;
+  opacity: 0.6;
+  transition: opacity .15s, border-color .15s;
+}
+
+.shot-thumb img { display: block; width: 96px; height: 56px; object-fit: cover; }
+.shot-thumb:hover { opacity: 1; }
+.shot-thumb.active { opacity: 1; border-color: rgba(var(--accent-rgb), 0.6); }
+
+/* --------------------------------------------------------- card extras */
+
+.title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.title-row h3 { margin-bottom: 0; }
+
+.card .card-flag {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--ok);
+  background: rgba(47, 191, 113, 0.12);
+  padding: 2px 7px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(47, 191, 113, 0.3);
+}
+
+.card-meta { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.card-meta .size { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+.card-meta .sep { color: var(--text-3); font-size: 11px; }

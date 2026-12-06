@@ -1,5 +1,5 @@
 Name:           luminahub
-Version:        0.6.5
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        Lumina Hub by Akhil Uthaman - app store for every Linux distribution
 License:        MIT
@@ -43,6 +43,13 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/lum
 /usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %changelog
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.7.0-1
+- The detail window now shows real screenshots of every app, two per app, shipped
+  inside the binary so they work with no network at all.
+- Every card says how much space the app takes on disk, and installed apps are
+  marked on the card itself.
+- New Discover screenshot in the README.
+
 * Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.5-1
 - The top bar has a black and white switch: the window can now be dark (black) or light
   (white), and the choice is remembered the next time the window opens.

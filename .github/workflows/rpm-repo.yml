@@ -87,15 +87,12 @@ jobs:
 
           {
             echo '[luminahub]'
-            echo 'name=Lumina Hub - app store by Akhil Uthaman'
+            echo 'name=LuminaHub - app store by Akhil Uthaman'
             echo "baseurl=${REPO_BASE}"
             echo 'enabled=1'
             echo 'gpgcheck=0'
             echo 'repo_gpgcheck=0'
             echo 'skip_if_unavailable=True'
-            # A new release should show up within minutes, not after the default
-            # 48-hour metadata window.
-            echo 'metadata_expire=300'
           } > public/luminahub.repo
           cat public/luminahub.repo
 
