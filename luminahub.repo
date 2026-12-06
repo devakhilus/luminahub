@@ -1,5 +1,5 @@
 [luminahub]
-name=LuminaHub - app store by Akhil Uthaman
+name=Lumina Hub - app store by Akhil Uthaman
 baseurl=https://raw.githubusercontent.com/devakhilus/luminahub/rpm-repo/
 enabled=1
 gpgcheck=0
