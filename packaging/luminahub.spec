@@ -1,12 +1,11 @@
 Name:           luminahub
-Version:        0.5.0
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        LuminaHub by Akhil Uthaman - app store for every Linux distribution
 License:        MIT
 BuildArch:      x86_64
 URL:            https://t.me/LinuxLuminaries
 Vendor:         Akhil Uthaman
-Requires:       glibc
 Recommends:     polkit
 Recommends:     flatpak
 Recommends:     python3-gi
@@ -21,8 +20,8 @@ manager (dnf, zypper, apt, pacman, apk) or Flatpak, detects what is already
 installed, and opens as a clean app window. It also searches the configured
 repositories directly (with a dependency preview), and manages those
 repositories - add, enable, disable and remove - from its Settings panel.
-The entire interface is embedded in a single 700 KB binary, so it starts
-instantly.
+The entire interface is embedded in one static binary, so it starts
+instantly and needs no particular C library version.
 
 %install
 rm -rf %{buildroot}
@@ -44,6 +43,15 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/lum
 /usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %changelog
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.0-1
+- No glibc requirement: built as one static musl binary.
+- Password prompts without a terminal: sudo askpass dialog (zenity, kdialog, qarma, yad,
+  ssh-askpass) when there is no polkit agent, terminal only as the last resort.
+- Instant repository search from an in-memory package index read once in the background.
+- Window: GTK 4 + WebKit 6.0 joins GTK 3 + WebKit2 4.1/4.0.
+- Repositories: edit one section of a shared .repo file, main apt sources.list entries, and
+  pacman.conf (add, enable, disable, remove) with .luminahub.bak backups.
+
 * Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.5.0-1
 - Rebrand AppHub to LuminaHub: new name, package, binary, config and desktop entries.
 - Rebuilt for Red Hat, Debian/Ubuntu and as a portable AppImage.

@@ -2,39 +2,149 @@
 """LuminaHub's own desktop window.
 
 A plain GTK window with a WebKit view: the store looks and behaves like a native
-application, with no address bar, tabs or browser menus. LuminaHub falls back to a
-Chromium app window or Firefox when GTK/WebKit is not installed, so this script
-stays optional - `luminahub-window --check` exits 0 only when it can really run.
+application, with no address bar, tabs or browser menus.
+
+Three stacks are tried, so the same file works on both older and newer desktops:
+
+* GTK 3 + WebKit2 4.1  (Red Hat / Fedora 40+, Ubuntu 24.04+, Debian 13+)
+* GTK 3 + WebKit2 4.0  (Ubuntu 22.04, Debian 12, older Fedora)
+* GTK 4 + WebKit 6.0   (the newest distributions)
+
+`luminahub-window --check` exits 0 only when one of them can really run, and
+`--explain` prints what is missing. When none of them is present LuminaHub falls
+back to a Chromium app window, then Firefox, so this script stays optional.
 """
 
 import sys
 
 
-def webkit_version():
-    """Return the usable WebKit2 version, or None when the stack is missing."""
+def _gi():
     try:
         import gi
+        from gi.repository import GLib
 
-        gi.require_version("Gtk", "3.0")
-        for version in ("4.1", "4.0"):
-            try:
-                gi.require_version("WebKit2", version)
-                from gi.repository import WebKit2  # noqa: F401
-                return version
-            except (ValueError, ImportError):
-                continue
+        return gi, GLib
+    except (ImportError, ValueError):
+        return None, None
+
+
+def detect():
+    """Return (gtk_version, namespace, webkit_version) for the first usable stack."""
+    gi, _glib = _gi()
+    if gi is None:
+        return None
+
+    # GTK 3, with whichever WebKit2 typelib this distribution ships.
+    for version in ("4.1", "4.0"):
+        try:
+            gi.require_version("Gtk", "3.0")
+            gi.require_version("WebKit2", version)
+            from gi.repository import WebKit2  # noqa: F401
+
+            return ("3.0", "WebKit2", version)
+        except (ValueError, ImportError):
+            continue
+
+    # GTK 4 with WebKit 6.0: the namespace is called WebKit there.
+    try:
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import WebKit  # noqa: F401
+
+        return ("4.0", "WebKit", "6.0")
     except (ValueError, ImportError):
         return None
-    return None
+
+
+def explain():
+    gi, _glib = _gi()
+    if gi is None:
+        print("python3-gi (PyGObject) is not installed.", file=sys.stderr)
+        return
+    print(
+        "python3-gi is installed, but neither webkit2gtk4.1, webkit2gtk4.0 nor\n"
+        "webkitgtk6.0 is. Install one of them, for example:\n"
+        "  Fedora / RHEL:  sudo dnf install webkit2gtk4.1\n"
+        "  Ubuntu/Debian:  sudo apt install gir1.2-webkit2-4.1",
+        file=sys.stderr,
+    )
+
+
+def run(backend, url):
+    gi, GLib = _gi()
+    gtk_version, namespace, webkit_version = backend
+    gi.require_version("Gtk", gtk_version)
+    gi.require_version(namespace, webkit_version)
+
+    if gtk_version == "3.0":
+        from gi.repository import Gdk, Gtk, WebKit2 as Web
+
+        GLib.set_prgname("luminahub")
+        GLib.set_application_name("LuminaHub")
+
+        window = Gtk.Window(title="LuminaHub")
+        window.set_default_size(1280, 860)
+        window.set_icon_name("luminahub")
+        window.set_position(Gtk.WindowPosition.CENTER)
+        # Dark backdrop, so there is no white flash before the first paint.
+        window.override_background_color(
+            Gtk.StateFlags.NORMAL, Gdk.RGBA(0.047, 0.055, 0.075, 1.0)
+        )
+
+        view = Web.WebView()
+        settings = view.get_settings()
+        settings.set_property("enable-javascript", True)
+        settings.set_property("enable-smooth-scrolling", True)
+        settings.set_property("enable-developer-extras", False)
+        try:
+            Web.WebContext.get_default().set_cache_model(Web.CacheModel.DOCUMENT_VIEWER)
+        except Exception:
+            pass
+
+        view.load_uri(url)
+        window.add(view)
+        window.connect("destroy", Gtk.main_quit)
+        window.show_all()
+        Gtk.main()
+        return
+
+    # GTK 4 + WebKit 6.0
+    from gi.repository import Gtk, WebKit as Web
+
+    GLib.set_prgname("luminahub")
+    GLib.set_application_name("LuminaHub")
+
+    window = Gtk.Window(title="LuminaHub")
+    window.set_default_size(1280, 860)
+    window.set_icon_name("luminahub")
+
+    view = Web.WebView()
+    settings = view.get_settings()
+    settings.set_property("enable-javascript", True)
+    settings.set_property("enable-smooth-scrolling", True)
+    settings.set_property("enable-developer-extras", False)
+
+    view.load_uri(url)
+    window.set_child(view)
+    window.present()
+    loop = GLib.MainLoop()
+    window.connect("destroy", lambda *_: loop.quit())
+    loop.run()
 
 
 def main(argv):
+    backend = detect()
     if "--check" in argv:
-        return 0 if webkit_version() else 3
+        return 0 if backend else 3
+    if "--explain" in argv:
+        if backend:
+            print("window ready: GTK " + backend[0] + " + " + backend[1] + " " + backend[2])
+            return 0
+        explain()
+        return 3
 
-    version = webkit_version()
-    if not version:
-        print("LuminaHub window needs python3-gi and webkit2gtk4.1", file=sys.stderr)
+    if not backend:
+        print("LuminaHub window needs python3-gi and a WebKit typelib", file=sys.stderr)
         return 3
 
     url = None
@@ -45,38 +155,7 @@ def main(argv):
     if not url:
         url = "http://127.0.0.1:7317/"
 
-    import gi
-
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("WebKit2", version)
-    from gi.repository import Gtk, Gdk, WebKit2, GLib
-
-    GLib.set_prgname("luminahub")
-    GLib.set_application_name("LuminaHub")
-
-    window = Gtk.Window(title="LuminaHub")
-    window.set_default_size(1280, 860)
-    window.set_icon_name("luminahub")
-    window.set_position(Gtk.WindowPosition.CENTER)
-    # Dark backdrop so there is no white flash before the first paint.
-    window.override_background_color(
-        Gtk.StateFlags.NORMAL, Gdk.RGBA(0.047, 0.055, 0.075, 1.0)
-    )
-
-    view = WebKit2.WebView()
-    settings = view.get_settings()
-    settings.set_property("enable-javascript", True)
-    settings.set_property("enable-smooth-scrolling", True)
-    settings.set_property("enable-developer-extras", False)
-    context = WebKit2.WebContext.get_default()
-    context.set_cache_model(WebKit2.CacheModel.DOCUMENT_VIEWER)
-
-    view.load_uri(url)
-    window.add(view)
-    window.connect("destroy", Gtk.main_quit)
-
-    window.show_all()
-    Gtk.main()
+    run(backend, url)
     return 0
 
 

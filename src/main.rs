@@ -11,8 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,8 @@ struct Environment {
     root: bool,
     pkexec: bool,
     sudo_nopass: bool,
+    /// Path of the small helper sudo shows a password box with (SUDO_ASKPASS), when one exists.
+    askpass: Option<String>,
     terminal: Option<String>,
     can_elevate: bool,
 }
@@ -204,6 +207,14 @@ fn detect_env() -> Environment {
         .map(|s| s.success())
         .unwrap_or(false);
 
+    // No polkit agent, but sudo plus a graphical askpass helper: sudo asks for the password in
+    // its own small window instead of LuminaHub having to hand the job to a terminal.
+    let askpass = if root || pkexec || sudo_nopass || !have("sudo") {
+        None
+    } else {
+        askpass_path()
+    };
+
     Environment {
         distro: name,
         id,
@@ -214,8 +225,9 @@ fn detect_env() -> Environment {
         root,
         pkexec,
         sudo_nopass,
+        askpass,
         terminal: find_terminal(),
-        can_elevate: root || pkexec || sudo_nopass,
+        can_elevate: root || pkexec || sudo_nopass || askpass_path().is_some(),
     }
 }
 
@@ -240,6 +252,58 @@ fn find_terminal() -> Option<String> {
         "urxvt",
     ];
     TERMINALS.iter().find(|t| have(t)).map(|t| t.to_string())
+}
+
+/// The dialog program sudo can show a password box with (SUDO_ASKPASS).
+fn askpass_helper() -> Option<String> {
+    const HELPERS: &[&str] = &[
+        "zenity",
+        "kdialog",
+        "qarma",
+        "yad",
+        "lxqt-openssh-askpass",
+        "x11-ssh-askpass",
+        "ssh-askpass",
+        "ksshaskpass",
+    ];
+    HELPERS.iter().find(|p| have(p)).map(|p| p.to_string())
+}
+
+/// A tiny script that prints the password sudo should use, written into LuminaHub's own cache
+/// directory. sudo runs it through SUDO_ASKPASS, so no terminal window is needed.
+fn askpass_script(helper: &str) -> String {
+    let title = "LuminaHub needs your password";
+    let body = match helper {
+        "zenity" => format!("zenity --password --title={}", shell_quote(title)),
+        "kdialog" => format!(
+            "kdialog --password {} --title {}",
+            shell_quote("Enter your password to continue:"),
+            shell_quote(title)
+        ),
+        "qarma" => format!("qarma --password --title={}", shell_quote(title)),
+        "yad" => format!("yad --title={} --password --separator=", shell_quote(title)),
+        other => format!("{} {}", shell_quote(other), shell_quote(title)),
+    };
+    format!("#!/bin/sh\n# LuminaHub - asks for your password so a package can be installed.\nexec {}\n", body)
+}
+
+/// Writes (once) the askpass helper and returns its path, or None when no dialog program exists.
+fn askpass_path() -> Option<String> {
+    static PATH: OnceLock<Option<String>> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let helper = askpass_helper()?;
+        let dir = PathBuf::from(home_dir()).join(".cache/luminahub");
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join("askpass.sh");
+        std::fs::write(&path, askpass_script(&helper)).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+        }
+        Some(path.to_string_lossy().to_string())
+    })
+    .clone()
 }
 
 extern "C" {
@@ -515,10 +579,13 @@ enum Elevation {
     Root,
     Pkexec,
     SudoNopass,
+    /// sudo with SUDO_ASKPASS: the password is typed into a small dialog, not a terminal.
+    SudoAskpass,
 }
 
 /// How LuminaHub can become root: it is already root, the desktop's own polkit password dialog can
-/// ask (pkexec), or sudo needs no password. Otherwise the person runs the command in a terminal.
+/// ask (pkexec), sudo needs no password, or sudo can ask through a graphical askpass helper.
+/// Otherwise the person runs the command in a terminal.
 fn elevation(env: &Environment) -> Option<Elevation> {
     if env.root {
         Some(Elevation::Root)
@@ -526,6 +593,8 @@ fn elevation(env: &Environment) -> Option<Elevation> {
         Some(Elevation::Pkexec)
     } else if env.sudo_nopass {
         Some(Elevation::SudoNopass)
+    } else if env.askpass.is_some() {
+        Some(Elevation::SudoAskpass)
     } else {
         None
     }
@@ -536,6 +605,12 @@ fn elevation_prefix(env: &Environment) -> Option<Vec<String>> {
         Elevation::Root => Some(Vec::new()),
         Elevation::Pkexec => Some(vec!["pkexec".to_string()]),
         Elevation::SudoNopass => Some(vec!["sudo".to_string(), "-n".to_string()]),
+        Elevation::SudoAskpass => Some(vec![
+            "env".to_string(),
+            format!("SUDO_ASKPASS={}", env.askpass.clone().unwrap_or_default()),
+            "sudo".to_string(),
+            "-A".to_string(),
+        ]),
     }
 }
 
@@ -816,7 +891,9 @@ fn parse_ini_repos(text: &str, file: &str) -> Vec<Repo> {
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
-            if let Some(repo) = current.take() {
+            if let Some(mut repo) = current.take() {
+                // The section runs up to the line before this header.
+                repo.end = index.max(repo.line);
                 out.push(repo);
             }
             current = Some(Repo {
@@ -855,14 +932,10 @@ fn parse_ini_repos(text: &str, file: &str) -> Vec<Repo> {
             }
         }
     }
-    if let Some(repo) = current.take() {
+    let total = text.lines().count();
+    if let Some(mut repo) = current.take() {
+        repo.end = total.max(repo.line);
         out.push(repo);
-    }
-    if out.len() > 1 {
-        for repo in out.iter_mut() {
-            repo.can_remove = false;
-            repo.note = "shares its file with other repositories".into();
-        }
     }
     out
 }
@@ -919,12 +992,8 @@ fn parse_apt_repos(text: &str, file: &str) -> Vec<Repo> {
             end: index + 1,
             kind: "apt".into(),
             can_toggle: true,
-            can_remove: file != "/etc/apt/sources.list",
-            note: if file == "/etc/apt/sources.list" {
-                "the main sources.list is edited by hand or in your software settings".into()
-            } else {
-                String::new()
-            },
+            can_remove: true,
+            note: String::new(),
         });
     }
     out
@@ -964,47 +1033,83 @@ fn push_deb822(block: &[(usize, String)], file: &str, out: &mut Vec<Repo>) {
         end: block[block.len() - 1].0,
         kind: "deb822".into(),
         can_toggle: true,
-        can_remove: file != "/etc/apt/sources.list",
-        note: if file == "/etc/apt/sources.list" {
-            "the main sources file is edited by hand or in your software settings".into()
-        } else {
-            String::new()
-        },
+        can_remove: true,
+        note: String::new(),
     });
 }
 
 fn parse_pacman_repos(text: &str, file: &str) -> Vec<Repo> {
+    let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<Repo> = Vec::new();
-    let mut current: Option<(String, usize)> = None;
-    for (index, line) in text.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() > 2 {
-            let id = trimmed[1..trimmed.len() - 1].trim().to_string();
-            current = if id == "options" { None } else { Some((id, index + 1)) };
+    let mut index = 0usize;
+    while index < lines.len() {
+        let trimmed = lines[index].trim();
+        if !(trimmed.starts_with('[') && trimmed.ends_with(']') && trimmed.len() > 2) {
+            index += 1;
             continue;
         }
-        if trimmed.starts_with('#') || trimmed.is_empty() {
-            continue;
-        }
-        if let Some((id, start)) = current.clone() {
-            if let Some(rest) = trimmed.strip_prefix("Server") {
-                let url = rest.trim_start_matches('=').trim().to_string();
-                out.push(Repo {
-                    id: id.clone(),
-                    name: id,
-                    url,
-                    enabled: true,
-                    file: file.to_string(),
-                    line: start,
-                    end: start,
-                    kind: "pacman".into(),
-                    can_toggle: false,
-                    can_remove: false,
-                    note: "edit /etc/pacman.conf to change this repository".into(),
-                });
-                current = None;
+        let id = trimmed[1..trimmed.len() - 1].trim().to_string();
+        let start = index + 1;
+        let mut next = index + 1;
+        let mut url = String::new();
+        let mut enabled = false;
+        while next < lines.len() {
+            let line = lines[next].trim();
+            if line.starts_with('[') && line.ends_with(']') && line.len() > 2 {
+                break;
             }
+            if let Some(rest) = line.strip_prefix("Server") {
+                let value = rest.trim_start_matches('=').trim().to_string();
+                if url.is_empty() {
+                    url = value;
+                }
+                enabled = true;
+            } else if let Some(rest) = line.strip_prefix('#') {
+                let rest = rest.trim_start();
+                if let Some(rest) = rest.strip_prefix("Server") {
+                    let value = rest.trim_start_matches('=').trim().to_string();
+                    if url.is_empty() && !value.is_empty() {
+                        url = value;
+                    }
+                }
+            }
+            next += 1;
         }
+        // `[options]` holds settings, not a repository.
+        if id != "options" && !url.is_empty() {
+            let part_of_arch = matches!(
+                id.as_str(),
+                "core"
+                    | "extra"
+                    | "multilib"
+                    | "core-testing"
+                    | "extra-testing"
+                    | "multilib-testing"
+                    | "core-staging"
+                    | "extra-staging"
+            );
+            out.push(Repo {
+                id: id.clone(),
+                name: id.clone(),
+                url,
+                enabled,
+                file: file.to_string(),
+                line: start,
+                end: next,
+                kind: "pacman".into(),
+                can_toggle: true,
+                can_remove: !part_of_arch,
+                note: if part_of_arch {
+                    format!(
+                        "the {} mirror is part of Arch itself: LuminaHub can switch it on or off, but it will not delete it",
+                        id
+                    )
+                } else {
+                    String::new()
+                },
+            });
+        }
+        index = next;
     }
     out
 }
@@ -1053,6 +1158,27 @@ fn list_repos(env: &Environment) -> Vec<Repo> {
     out
 }
 
+/// Removes one section from a file that holds several repositories. A `.bak` copy is kept, and if
+/// the file changed underneath LuminaHub nothing is touched.
+fn section_remove_script(file: &str, id: &str, start: usize, end: usize) -> String {
+    let file = shell_quote(file);
+    let header = shell_quote(&format!("^[{}]", id));
+    let done = shell_quote(&format!(
+        "Removed the {} repository (a .luminahub.bak copy is kept).",
+        id
+    ));
+    let start = start.max(1);
+    let end = end.max(start);
+    format!(
+        "f={file}; cp -f \"$f\" \"$f.luminahub.bak\" || exit 1; \
+         if sed -n '{start}p' \"$f\" | grep -q {header}; then \
+           awk 'NR<{start} || NR>{end}' \"$f\" > \"$f.luminahub.tmp\" && cat \"$f.luminahub.tmp\" > \"$f\" && rm -f \"$f.luminahub.tmp\"; \
+           if ! grep -q '^\\[' \"$f\"; then rm -f \"$f\"; fi; \
+           echo {done}; \
+         else echo 'That repository had already changed, so nothing was removed. Reopen Settings.'; fi"
+    )
+}
+
 /// A shell script that enables, disables or removes a repository, or a clear reason why it cannot.
 fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<String, String> {
     let file = shell_quote(&repo.file);
@@ -1094,7 +1220,11 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
                         format!("Cannot remove it: {}.", repo.note)
                     });
                 }
-                Ok(format!("rm -f {}", file))
+                if repo.end > repo.line {
+                    Ok(section_remove_script(&repo.file, &repo.id, repo.line, repo.end))
+                } else {
+                    Ok(format!("rm -f {}", file))
+                }
             }
             _ => Err("Unknown repository action".into()),
         },
@@ -1127,11 +1257,14 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
                         format!("Cannot remove it: {}.", repo.note)
                     });
                 }
-                if repo.line == repo.end {
-                    Ok(format!("sed -i '{}d' {}", repo.line, file))
+                let range = if repo.line == repo.end {
+                    format!("{}d", repo.line)
                 } else {
-                    Ok(format!("sed -i '{},{}d' {}", repo.line, repo.end, file))
-                }
+                    format!("{},{}d", repo.line, repo.end)
+                };
+                Ok(format!(
+                    "f={file}; cp -f \"$f\" \"$f.luminahub.bak\" && sed -i '{range}' \"$f\" && echo 'Removed that source (a .luminahub.bak copy is kept).'"
+                ))
             }
             _ => Err("Unknown repository action".into()),
         },
@@ -1146,7 +1279,37 @@ fn repo_action_script(env: &Environment, repo: &Repo, action: &str) -> Result<St
                         format!("Cannot remove it: {}.", repo.note)
                     });
                 }
-                Ok(format!("sed -i '{}d' {}", repo.line, file))
+                Ok(format!(
+                    "f={file}; cp -f \"$f\" \"$f.luminahub.bak\" && sed -i '{}d' \"$f\" && echo 'Removed that source (a .luminahub.bak copy is kept).'",
+                    repo.line
+                ))
+            }
+            _ => Err("Unknown repository action".into()),
+        },
+        "pacman" => match action {
+            "enable" | "disable" => {
+                let change = if action == "enable" {
+                    r"s|^#[[:space:]]*\(Server\)|\1|"
+                } else {
+                    r"s|^\(Server\)|#\1|"
+                };
+                Ok(format!(
+                    "sed -i '{},{}{}' {}",
+                    repo.line,
+                    repo.end.max(repo.line),
+                    change,
+                    file
+                ))
+            }
+            "remove" => {
+                if !repo.can_remove {
+                    return Err(if repo.note.is_empty() {
+                        "LuminaHub cannot delete this repository automatically.".into()
+                    } else {
+                        format!("Cannot remove it: {}.", repo.note)
+                    });
+                }
+                Ok(section_remove_script(&repo.file, &repo.id, repo.line, repo.end))
             }
             _ => Err("Unknown repository action".into()),
         },
@@ -1280,6 +1443,36 @@ fn repo_add_script(
                 name
             ));
             Ok((script, path))
+        }
+        "pacman" => {
+            let path = "/etc/pacman.conf";
+            let sig = if key.is_empty() {
+                "SigLevel = Optional TrustAll".to_string()
+            } else {
+                "SigLevel = Required DatabaseOptional".to_string()
+            };
+            // A marked block, so this section can be found (and removed) again later.
+            let lines = vec![
+                format!("# BEGIN LuminaHub {}", slug),
+                format!("[{}]", slug),
+                sig,
+                format!("Server = {}", url),
+                format!("# END LuminaHub {}", slug),
+            ];
+            let quoted: Vec<String> = lines.iter().map(|l| shell_quote(l)).collect();
+            let message = shell_quote(&format!("Repository {} is ready.", name));
+            let mut script = format!(
+                "printf '%s\\n' {} >> {} && echo {}",
+                quoted.join(" "),
+                shell_quote(path),
+                message
+            );
+            if !key.is_empty() {
+                script.push_str(
+                    " && echo 'Add its signing key with pacman-key --recv-keys <id> before installing.'",
+                );
+            }
+            Ok((script, path.to_string()))
         }
         _ => Err(format!(
             "Adding a repository automatically is not supported on {} yet. Add this to your package manager's configuration by hand:",
@@ -1532,7 +1725,7 @@ fn search_repos(env: &Environment, query: &str, installed: &HashSet<String>) -> 
             "error": "This system has no supported package manager to search.",
         });
     };
-    match run_timeout(&argv[0], argv[1..].to_vec(), 30) {
+    match run_timeout(&argv[0], argv[1..].to_vec(), 60) {
         Some((ok, text)) => {
             let mut packages = parse_search_output(&env.pm, &text);
             for pkg in packages.iter_mut() {
@@ -1576,11 +1769,194 @@ fn search_repos(env: &Environment, query: &str, installed: &HashSet<String>) -> 
             "packages": [],
             "elapsed_ms": started.elapsed().as_millis() as u64,
             "error": format!(
-                "{} did not answer within 30 seconds. Its package lists may still be downloading; try again in a moment.",
+                "{} is still reading its package lists (it can take a minute the first time). LuminaHub keeps working and answers instantly from then on.",
                 env.pm_label
             ),
         }),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Repository index
+//
+// Reading the package manager once, in the background, gives LuminaHub the whole list of available
+// packages. Search then answers from memory instantly instead of starting the package manager for
+// every keystroke, which is what made the first search feel slow.
+// ---------------------------------------------------------------------------------------------
+
+struct RepoIndex {
+    at: Instant,
+    packages: Vec<RepoPackage>,
+}
+
+/// The one command per package manager that prints every available package.
+fn index_argv(env: &Environment) -> Option<Vec<String>> {
+    Some(match env.pm.as_str() {
+        "dnf" => vec![
+            "dnf".into(),
+            "-q".into(),
+            "--color=never".into(),
+            "repoquery".into(),
+            "--available".into(),
+            "--qf".into(),
+            "%{name}\t%{summary}\t%{reponame}\n".into(),
+        ],
+        "zypper" => vec![
+            "zypper".into(),
+            "--non-interactive".into(),
+            "--no-color".into(),
+            "packages".into(),
+            "--uninstalled".into(),
+            "--type".into(),
+            "package".into(),
+        ],
+        "apt" => vec!["apt-cache".into(), "pkgnames".into()],
+        "pacman" => vec!["pacman".into(), "-Sl".into()],
+        _ => return None,
+    })
+}
+
+fn parse_index_output(pm: &str, text: &str) -> Vec<RepoPackage> {
+    let mut out: Vec<RepoPackage> = Vec::new();
+    match pm {
+        "dnf" => {
+            for line in text.lines() {
+                let parts: Vec<&str> = line.split('\t').collect();
+                if parts.len() < 3 {
+                    continue;
+                }
+                let name = parts[0].trim();
+                if name.is_empty() || name.contains(' ') {
+                    continue;
+                }
+                out.push(RepoPackage {
+                    name: name.to_string(),
+                    version: String::new(),
+                    summary: parts[1].trim().to_string(),
+                    repo: parts[2].trim().to_string(),
+                    installed: false,
+                });
+            }
+        }
+        "apt" => {
+            for line in text.lines() {
+                let name = line.trim();
+                if name.is_empty() || name.contains(' ') || name.starts_with('=') {
+                    continue;
+                }
+                out.push(RepoPackage {
+                    name: name.to_string(),
+                    version: String::new(),
+                    summary: String::new(),
+                    repo: "APT".into(),
+                    installed: false,
+                });
+            }
+        }
+        "pacman" => {
+            for line in text.lines() {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() < 3 {
+                    continue;
+                }
+                out.push(RepoPackage {
+                    name: parts[1].to_string(),
+                    version: parts[2].to_string(),
+                    summary: String::new(),
+                    repo: parts[0].to_string(),
+                    installed: parts.iter().any(|p| *p == "[installed]"),
+                });
+            }
+        }
+        "zypper" => out = parse_search_output("zypper", text),
+        _ => {}
+    }
+    out
+}
+
+/// Reads the full package list once and keeps it in memory. Runs in the background.
+fn build_index(state: &Arc<State>) {
+    if state.index_busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let env = state.env();
+    let mut packages: Vec<RepoPackage> = Vec::new();
+    if let Some(argv) = index_argv(&env) {
+        if let Some((_ok, text)) = run_timeout(&argv[0], argv[1..].to_vec(), 180) {
+            packages = parse_index_output(&env.pm, &text);
+        }
+        // dnf 5 renamed --qf to --queryformat; try the other spelling when the first says nothing.
+        if packages.is_empty() && env.pm == "dnf" {
+            let alt: Vec<String> = vec![
+                "dnf".into(),
+                "-q".into(),
+                "--color=never".into(),
+                "repoquery".into(),
+                "--available".into(),
+                "--queryformat".into(),
+                "%{name}\t%{summary}\t%{reponame}\n".into(),
+            ];
+            if let Some((_ok, text)) = run_timeout(&alt[0], alt[1..].to_vec(), 180) {
+                packages = parse_index_output("dnf", &text);
+            }
+        }
+    }
+    *state.repo_index.lock().unwrap() = Some(RepoIndex {
+        at: Instant::now(),
+        packages,
+    });
+    state.index_busy.store(false, Ordering::SeqCst);
+}
+
+/// Answers a search from the in-memory index. None means "not ready yet, ask the package manager".
+fn index_search(
+    state: &Arc<State>,
+    query: &str,
+    installed: &HashSet<String>,
+) -> Option<serde_json::Value> {
+    let needle = query.trim().to_lowercase();
+    if needle.len() < 2 {
+        return None;
+    }
+    let started = Instant::now();
+    let guard = state.repo_index.lock().unwrap();
+    let index = guard.as_ref()?;
+    if index.packages.is_empty() {
+        return None;
+    }
+    let mut hits: Vec<RepoPackage> = index
+        .packages
+        .iter()
+        .filter(|pkg| pkg.name.to_lowercase().contains(&needle))
+        .cloned()
+        .collect();
+    for pkg in hits.iter_mut() {
+        if pkg.repo.is_empty() {
+            pkg.repo = "Repository".into();
+        }
+        pkg.installed = pkg.installed || installed.contains(&pkg.name.to_lowercase());
+    }
+    hits.sort_by_key(|pkg| {
+        let name = pkg.name.to_lowercase();
+        if name == needle {
+            0
+        } else if name.starts_with(&needle) {
+            1
+        } else if name.contains(&needle) {
+            2
+        } else {
+            3
+        }
+    });
+    hits.truncate(200);
+    Some(serde_json::json!({
+        "q": query,
+        "packages": hits,
+        "elapsed_ms": started.elapsed().as_millis() as u64,
+        "indexed": index.packages.len(),
+        "index_age_s": index.at.elapsed().as_secs(),
+        "error": serde_json::Value::Null,
+    }))
 }
 
 /// Turns NEVRA (`name-version-release.arch`) into just the package name.
@@ -2127,6 +2503,9 @@ struct State {
     installed: Mutex<Option<Cache>>,
     search_cache: Mutex<HashMap<String, (Instant, serde_json::Value)>>,
     updates_cache: Mutex<Option<(Instant, serde_json::Value)>>,
+    /// Every available package, read once in the background so search is instant.
+    repo_index: Mutex<Option<RepoIndex>>,
+    index_busy: AtomicBool,
     started: Instant,
 }
 
@@ -2138,6 +2517,8 @@ impl State {
     fn refresh_env(&self) {
         *self.env.lock().unwrap() = detect_env();
         self.installed_now();
+        // A new repository or a new package manager means a new package list.
+        *self.repo_index.lock().unwrap() = None;
     }
 
     fn installed(&self) -> HashSet<String> {
@@ -2521,6 +2902,16 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
             }
             let env = state.env();
             let installed = state.installed();
+            // The full package list is read once in the background, so a search is instant.
+            if query_param(&url, "refresh").is_none() {
+                if let Some(result) = index_search(&state, &query, &installed) {
+                    let _ = request.respond(respond_json(200, result));
+                    return;
+                }
+                // Not ready yet: start reading it now and answer this one the slow way.
+                let warm = state.clone();
+                std::thread::spawn(move || build_index(&warm));
+            }
             let result = search_repos(&env, &query, &installed);
             let cacheable = result
                 .get("error")
@@ -3031,6 +3422,8 @@ fn main() {
         installed: Mutex::new(None),
         search_cache: Mutex::new(HashMap::new()),
         updates_cache: Mutex::new(None),
+        repo_index: Mutex::new(None),
+        index_busy: AtomicBool::new(false),
         started: Instant::now(),
     });
 
@@ -3040,6 +3433,13 @@ fn main() {
         std::thread::spawn(move || {
             warm.installed();
         });
+    }
+
+    // Read the full package list in the background, so searching never waits on the package
+    // manager again after the first moment of startup.
+    {
+        let warm = state.clone();
+        std::thread::spawn(move || build_index(&warm));
     }
 
     let mut server = None;
@@ -3125,6 +3525,7 @@ mod tests {
             root,
             pkexec: false,
             sudo_nopass: false,
+            askpass: None,
             terminal: Some("xterm".into()),
             can_elevate: root,
         }
@@ -3312,12 +3713,105 @@ mod tests {
         assert!(repos[0].enabled);
         assert!(!repos[1].enabled);
         assert!(repos[1].url.contains("metalink"));
-        // Two repositories sharing one file are never deleted by accident.
-        assert!(!repos[0].can_remove);
+        // Each section keeps its own line range, so one can be removed from the shared file.
+        assert_eq!(repos[0].line, 1);
+        assert_eq!(repos[0].end, 5);
+        assert_eq!(repos[1].line, 6);
+        assert!(repos[0].can_remove);
+
+        let env = env_for("dnf", true, true, true);
+        let script = repo_action_script(&env, &repos[0], "remove").unwrap();
+        assert!(script.contains("luminahub.bak"));
+        assert!(script.contains("NR<1 || NR>5"));
 
         let single = parse_ini_repos("[extra]\nname=Extra\nbaseurl=https://x/y\n", "f.repo");
         assert!(single[0].can_remove);
         assert!(single[0].enabled);
+    }
+
+    #[test]
+    fn reads_and_edits_pacman_repositories() {
+        let text = "[options]\nHoldPkg = pacman\n\n[core]\nServer = https://mirror/$repo/os/$arch\n\n\
+                    [extra]\n#Server = https://old/$repo/os/$arch\n\n\
+                    [mine]\nServer = https://example.org/$repo/os/$arch\n";
+        let repos = parse_pacman_repos(text, "/etc/pacman.conf");
+        assert_eq!(repos.len(), 3);
+        assert_eq!(repos[0].id, "core");
+        assert!(repos[0].enabled);
+        // Arch's own mirrors can be switched, but never deleted.
+        assert!(!repos[0].can_remove);
+        assert_eq!(repos[1].id, "extra");
+        assert!(!repos[1].enabled);
+        assert!(repos[2].can_remove);
+
+        let env = env_for("pacman", false, false, true);
+        let script = repo_action_script(&env, &repos[0], "disable").unwrap();
+        assert!(script.contains("Server"));
+        assert!(script.contains("#"));
+        let script = repo_action_script(&env, &repos[2], "remove").unwrap();
+        assert!(script.contains("luminahub.bak"));
+        assert!(repo_action_script(&env, &repos[0], "remove").is_err());
+
+        // A new pacman repository is a marked block in pacman.conf.
+        let (script, path) = repo_add_script(
+            &env,
+            "My repo",
+            "https://example.org/arch",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        assert_eq!(path, "/etc/pacman.conf");
+        assert!(script.contains("BEGIN LuminaHub my-repo"));
+        assert!(script.contains("Server = https://example.org/arch"));
+    }
+
+    #[test]
+    fn sudo_can_ask_for_the_password_without_a_terminal() {
+        let mut env = env_for("dnf", false, false, false);
+        assert!(elevation(&env).is_none());
+
+        env.askpass = Some("/home/someone/.cache/luminahub/askpass.sh".into());
+        assert_eq!(elevation(&env), Some(Elevation::SudoAskpass));
+        let prefix = elevation_prefix(&env).unwrap();
+        assert_eq!(prefix[0], "env");
+        assert!(prefix[1].starts_with("SUDO_ASKPASS="));
+        assert_eq!(prefix[2], "sudo");
+        assert_eq!(prefix[3], "-A");
+
+        // A polkit agent still wins, and root needs no prefix at all.
+        env.pkexec = true;
+        assert_eq!(elevation_prefix(&env).unwrap(), vec!["pkexec".to_string()]);
+        env.root = true;
+        assert!(elevation_prefix(&env).unwrap().is_empty());
+
+        assert!(askpass_script("zenity").contains("zenity --password"));
+        assert!(askpass_script("kdialog").contains("kdialog --password"));
+    }
+
+    #[test]
+    fn reads_the_whole_package_list_for_instant_search() {
+        let dnf = "gimp\tGNU Image Manipulation Program\tappstream\n\
+                   bash\tThe GNU Bourne Again shell\tbaseos\n";
+        let index = parse_index_output("dnf", dnf);
+        assert_eq!(index.len(), 2);
+        assert_eq!(index[0].name, "gimp");
+        assert_eq!(index[0].summary, "GNU Image Manipulation Program");
+        assert_eq!(index[0].repo, "appstream");
+
+        let apt = "gimp\ngimp-data\nlibgimp2.0\n";
+        let index = parse_index_output("apt", apt);
+        assert_eq!(index.len(), 3);
+        assert_eq!(index[1].name, "gimp-data");
+
+        // pacman -Sl prints: repository, name, version.
+        let pacman = "extra gimp 3.0.2-1\nextra vlc 3.0.21-1 [installed]\n";
+        let index = parse_index_output("pacman", pacman);
+        assert_eq!(index.len(), 2);
+        assert_eq!(index[1].name, "vlc");
+        assert!(index[1].installed);
+        assert_eq!(index[1].repo, "extra");
     }
 
     #[test]

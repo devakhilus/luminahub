@@ -11,7 +11,9 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-binary="target/release/luminahub"
+# A static (musl) build is preferred: it runs on any distribution, whatever its C library.
+binary="target/x86_64-unknown-linux-musl/release/luminahub"
+[ -x "$binary" ] || binary="target/release/luminahub"
 [ -x "$binary" ] || { echo "build the binary first: cargo build --release" >&2; exit 1; }
 
 appdir=${APPDIR:-/tmp/LuminaHub.AppDir}

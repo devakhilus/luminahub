@@ -14,27 +14,28 @@ service: it opens, shows apps, installs them with your distribution's own packag
 Red Hat / Fedora / Rocky / Alma / openSUSE:
 
 ```sh
-sudo dnf install ./luminahub-0.5.0-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.5.0-1.x86_64.rpm
+sudo dnf install ./luminahub-0.6.0-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.6.0-1.x86_64.rpm
 ```
 
 Debian / Ubuntu:
 
 ```sh
-sudo apt install ./luminahub_0.5.0_amd64.deb
+sudo apt install ./luminahub_0.6.0_amd64.deb
 ```
 
 Any distribution, no install at all (AppImage):
 
 ```sh
-chmod +x LuminaHub-0.5.0-x86_64.AppImage
-./LuminaHub-0.5.0-x86_64.AppImage
+chmod +x LuminaHub-0.6.0-x86_64.AppImage
+./LuminaHub-0.6.0-x86_64.AppImage
 ```
 
 Then start **LuminaHub** from the applications menu (or run `luminahub-gui`). It opens in its own
 window, not in a browser.
 
-For that native window LuminaHub uses GTK + WebKit, which every GNOME desktop already has. If it is
-missing (`python3-gi`, `webkit2gtk4.1`), LuminaHub falls back to a Chromium app window, then Firefox.
+For that native window LuminaHub uses GTK + WebKit, which every GNOME desktop already has: GTK 3 with
+WebKit2 4.1 or 4.0, or GTK 4 with WebKit 6.0. If none of them is installed, LuminaHub opens a
+Chromium app window, then Firefox, then your default browser.
 
 ## Why it feels faster than GNOME Software
 
@@ -44,6 +45,8 @@ missing (`python3-gi`, `webkit2gtk4.1`), LuminaHub falls back to a Chromium app 
   assets, no theme engine to load.
 - **One request to paint.** The store is a single JSON response; search and category filtering
   happen in the browser with no latency.
+- **Search never waits.** The whole list of available packages is read once, in the background,
+  and searched in memory, so typing a package name does not start the package manager again.
 - **No login.** Nothing to sign into and nothing phoning home.
 
 ## Using it
@@ -103,6 +106,13 @@ cargo build --release
 Options: `--host` (default `127.0.0.1`), `--port` (default `7317`, next free port if busy),
 `--open` (launch a window), `--version`.
 
+For a binary that runs on any distribution regardless of its C library, build the static target:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --target x86_64-unknown-linux-musl   # target/x86_64-unknown-linux-musl/release/luminahub
+```
+
 ## Tests
 
 ```sh
@@ -117,21 +127,30 @@ dependency-list cleanup, and adding a repository.
 
 ## Notes and limits
 
-- Installing system packages needs polkit (installed by default on every desktop distribution),
-  or a passwordless `sudo`. Otherwise LuminaHub opens a terminal window so your system can ask for the
-  password, and always shows the command it would have run.
-- Apps that only exist on Flathub show the Flatpak source switched off, with a *Set up Flatpak*
-  button that installs Flatpak and adds the Flathub remote.
-- The native window needs `python3-gi` and `webkit2gtk4.1` (part of the GNOME desktop). Without
-  them LuminaHub still opens, in a Chromium app window or Firefox.
-- Repository package search runs your package manager, so the first search can take a few seconds
-  while it builds its metadata cache. LuminaHub waits up to 30 seconds and says so instead of hanging.
-- Adding a repository is automatic on DNF/Zypper (its own `.repo` file) and APT (its own `.list`
-  file, plus the signing key when you give one). The main `/etc/apt/sources.list` and pacman's
-  `pacman.conf` are shown read-only; LuminaHub tells you to edit those by hand instead of rewriting
-  a file it does not own.
-- Removing a repository deletes only the file LuminaHub or the distribution uses for it. A file that
-  holds several repositories is never deleted; LuminaHub explains that and leaves it to you.
-- The prebuilt packages need glibc 2.39 or newer (Red Hat / Fedora 40+, Ubuntu 24.04+, Debian 13+).
-  For older releases, rebuild from source on that machine with `cargo build --release` and drop the
-  binary into `/usr/lib/luminahub/`; the spec and deb tree in `packaging/` are enough for either format.
+- Changing packages always needs your password, but LuminaHub never makes you leave the app for it.
+  It uses the desktop's own polkit dialog (`pkexec`). Without a polkit agent it uses `sudo` together
+  with its own password box (`SUDO_ASKPASS`, drawn by zenity, kdialog, qarma, yad or an ssh-askpass
+  helper). Only when neither exists does it open a terminal window, and it always shows the exact
+  command it runs.
+- Apps that are only on Flathub show the Flatpak source switched off, with a *Set up Flatpak*
+  button: one click installs Flatpak if it is missing and adds the Flathub remote, then the app can
+  be installed normally.
+- The native window uses whatever WebKit the distribution has: GTK 3 + WebKit2 4.1, GTK 3 + WebKit2
+  4.0, or GTK 4 + WebKit 6.0 (part of the GNOME/KDE desktop). `luminahub-window --explain` names
+  what is missing. With none of them LuminaHub opens a Chromium app window, then Firefox, then your
+  default browser.
+- Repository package search reads the full package list once at startup, in the background. Until
+  that first read is done (seconds on a normal machine, longer right after a large distribution
+  upgrade) a search is answered by running the package manager directly, which LuminaHub waits up
+  to 60 seconds for before saying so instead of hanging.
+- Adding a repository is automatic everywhere: DNF/Zypper get their own `.repo` file, APT its own
+  `.list` file (plus the signing key when you give one), and Arch a marked `# BEGIN LuminaHub`
+  section in `/etc/pacman.conf`.
+- Repositories can be switched on or off and removed in place, including one entry of
+  `/etc/apt/sources.list` and one section of a `.repo` or `pacman.conf` file that holds several.
+  Every edit writes a `.luminahub.bak` copy first and stops without touching anything if the file
+  changed underneath it. Arch's own `core`/`extra` mirrors can be switched but not deleted, and
+  `redhat.repo` stays with subscription-manager.
+- The prebuilt binary is fully static (built for x86-64 against musl), so it needs no glibc version
+  at all and runs on old and new distributions alike. Other architectures can be built from source
+  with `cargo build --release --target <triple>-unknown-linux-musl`.
