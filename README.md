@@ -16,20 +16,20 @@ service: it opens, shows apps, installs them with your distribution's own packag
 Red Hat / Fedora / Rocky / Alma / openSUSE:
 
 ```sh
-sudo dnf install ./luminahub-0.6.0-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.6.0-1.x86_64.rpm
+sudo dnf install ./luminahub-0.6.3-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.6.3-1.x86_64.rpm
 ```
 
 Debian / Ubuntu:
 
 ```sh
-sudo apt install ./luminahub_0.6.0_amd64.deb
+sudo apt install ./luminahub_0.6.3_amd64.deb
 ```
 
 Any distribution, no install at all (AppImage):
 
 ```sh
-chmod +x LuminaHub-0.6.0-x86_64.AppImage
-./LuminaHub-0.6.0-x86_64.AppImage
+chmod +x LuminaHub-0.6.3-x86_64.AppImage
+./LuminaHub-0.6.3-x86_64.AppImage
 ```
 
 Then start **LuminaHub** from the applications menu (or run `luminahub-gui`). It opens in its own

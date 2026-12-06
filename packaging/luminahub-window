@@ -103,6 +103,35 @@ def run(backend, url):
 
         view.load_uri(url)
         window.add(view)
+
+        closing = [False]
+
+        def on_delete(*_args):
+            """Ask before the window goes away, so a running install is not cut off."""
+            if closing[0]:
+                return False
+            dialog = Gtk.MessageDialog(
+                transient_for=window,
+                modal=True,
+                message_type=Gtk.MessageType.QUESTION,
+                buttons=Gtk.ButtonsType.NONE,
+                text="Close LuminaHub?",
+            )
+            dialog.format_secondary_text(
+                "Anything installing or updating stops if you close it now."
+            )
+            dialog.add_button("Keep it open", Gtk.ResponseType.CANCEL)
+            dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+            dialog.set_default_response(Gtk.ResponseType.CANCEL)
+            response = dialog.run()
+            dialog.destroy()
+            if response != Gtk.ResponseType.CLOSE:
+                return True
+            closing[0] = True
+            Gtk.main_quit()
+            return True
+
+        window.connect("delete-event", on_delete)
         window.connect("destroy", Gtk.main_quit)
         window.show_all()
         Gtk.main()
@@ -126,9 +155,36 @@ def run(backend, url):
 
     view.load_uri(url)
     window.set_child(view)
-    window.present()
     loop = GLib.MainLoop()
+    closing = [False]
+
+    def on_close_request(*_args):
+        """Ask before the window goes away, so a running install is not cut off."""
+        if closing[0]:
+            return False
+        dialog = Gtk.MessageDialog(
+            transient_for=window,
+            modal=True,
+            text="Close LuminaHub?",
+            secondary_text="Anything installing or updating stops if you close it now.",
+        )
+        dialog.add_button("Keep it open", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+
+        def on_response(dlg, response):
+            dlg.destroy()
+            if response == Gtk.ResponseType.CLOSE:
+                closing[0] = True
+                loop.quit()
+
+        dialog.connect("response", on_response)
+        dialog.present()
+        return True
+
+    window.connect("close-request", on_close_request)
     window.connect("destroy", lambda *_: loop.quit())
+    window.present()
     loop.run()
 
 

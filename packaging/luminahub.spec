@@ -1,5 +1,5 @@
 Name:           luminahub
-Version:        0.6.0
+Version:        0.6.3
 Release:        1%{?dist}
 Summary:        LuminaHub by Akhil Uthaman - app store for every Linux distribution
 License:        MIT
@@ -43,6 +43,18 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/lum
 /usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %changelog
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.3-1
+- Closing the window now asks first ("Close LuminaHub?"), so an install or update that is
+  still running is not cut off by accident.
+
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.2-1
+- Every entry now shows its real logo, shipped inside LuminaHub itself, so the artwork is there
+  for apps that are not installed yet and on desktops with any (or no) icon theme.
+
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.1-1
+- Real app icons: each app shows its own artwork from the desktop icon theme, Flatpak
+  exports or pixmaps, and falls back to the letter tile when nothing is installed.
+
 * Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.0-1
 - No glibc requirement: built as one static musl binary.
 - Password prompts without a terminal: sudo askpass dialog (zenity, kdialog, qarma, yad,
