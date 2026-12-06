@@ -85,15 +85,16 @@ jobs:
           done
           cd ..
 
-          cat > public/luminahub.repo <<EOF
-[luminahub]
-name=LuminaHub - app store by Akhil Uthaman
-baseurl=${REPO_BASE}
-enabled=1
-gpgcheck=0
-repo_gpgcheck=0
-skip_if_unavailable=True
-EOF
+          {
+            echo '[luminahub]'
+            echo 'name=LuminaHub - app store by Akhil Uthaman'
+            echo "baseurl=${REPO_BASE}"
+            echo 'enabled=1'
+            echo 'gpgcheck=0'
+            echo 'repo_gpgcheck=0'
+            echo 'skip_if_unavailable=True'
+          } > public/luminahub.repo
+          cat public/luminahub.repo
 
           createrepo_c --quiet --database --pretty public
           ls -l public public/repodata
