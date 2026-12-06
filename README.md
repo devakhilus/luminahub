@@ -13,7 +13,19 @@ service: it opens, shows apps, installs them with your distribution's own packag
 
 ## Install
 
-Red Hat / Fedora / Rocky / Alma / openSUSE:
+Red Hat / Fedora / Rocky / Alma / openSUSE, from the LuminaHub repository (recommended — updates
+arrive with `sudo dnf upgrade`):
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/luminahub.repo \
+  https://raw.githubusercontent.com/devakhilus/luminahub/rpm-repo/luminahub.repo
+sudo dnf install luminahub
+```
+
+The repository is rebuilt from every release automatically and keeps the last few versions.
+Remove it again with `sudo rm /etc/yum.repos.d/luminahub.repo`.
+
+Red Hat / Fedora / Rocky / Alma / openSUSE, from a downloaded file:
 
 ```sh
 sudo dnf install ./luminahub-0.6.3-1.x86_64.rpm      # or: sudo zypper install ./luminahub-0.6.3-1.x86_64.rpm
