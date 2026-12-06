@@ -124,33 +124,3 @@ first, Flatpak still offered, honest reasons when neither works), terminal wrapp
 pipeline (streaming output, success and failure states), repository file parsing (dnf/zypper INI,
 APT `.list`/deb822, pacman), repository actions, package-search output from every package manager,
 dependency-list cleanup, and adding a repository.
-
-## Notes and limits
-
-- Changing packages always needs your password, but LuminaHub never makes you leave the app for it.
-  It uses the desktop's own polkit dialog (`pkexec`). Without a polkit agent it uses `sudo` together
-  with its own password box (`SUDO_ASKPASS`, drawn by zenity, kdialog, qarma, yad or an ssh-askpass
-  helper). Only when neither exists does it open a terminal window, and it always shows the exact
-  command it runs.
-- Apps that are only on Flathub show the Flatpak source switched off, with a *Set up Flatpak*
-  button: one click installs Flatpak if it is missing and adds the Flathub remote, then the app can
-  be installed normally.
-- The native window uses whatever WebKit the distribution has: GTK 3 + WebKit2 4.1, GTK 3 + WebKit2
-  4.0, or GTK 4 + WebKit 6.0 (part of the GNOME/KDE desktop). `luminahub-window --explain` names
-  what is missing. With none of them LuminaHub opens a Chromium app window, then Firefox, then your
-  default browser.
-- Repository package search reads the full package list once at startup, in the background. Until
-  that first read is done (seconds on a normal machine, longer right after a large distribution
-  upgrade) a search is answered by running the package manager directly, which LuminaHub waits up
-  to 60 seconds for before saying so instead of hanging.
-- Adding a repository is automatic everywhere: DNF/Zypper get their own `.repo` file, APT its own
-  `.list` file (plus the signing key when you give one), and Arch a marked `# BEGIN LuminaHub`
-  section in `/etc/pacman.conf`.
-- Repositories can be switched on or off and removed in place, including one entry of
-  `/etc/apt/sources.list` and one section of a `.repo` or `pacman.conf` file that holds several.
-  Every edit writes a `.luminahub.bak` copy first and stops without touching anything if the file
-  changed underneath it. Arch's own `core`/`extra` mirrors can be switched but not deleted, and
-  `redhat.repo` stays with subscription-manager.
-- The prebuilt binary is fully static (built for x86-64 against musl), so it needs no glibc version
-  at all and runs on old and new distributions alike. Other architectures can be built from source
-  with `cargo build --release --target <triple>-unknown-linux-musl`.
