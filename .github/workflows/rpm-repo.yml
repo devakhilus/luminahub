@@ -1,0 +1,114 @@
+name: dnf repository
+
+# Builds a dnf/yum repository for a release and publishes it on the `rpm-repo`
+# branch, which is served straight from raw.githubusercontent.com:
+#
+#   baseurl=https://raw.githubusercontent.com/devakhilus/luminahub/rpm-repo/
+#
+# dnf needs a nested `repodata/` directory, which release assets cannot provide,
+# and GitHub Pages would claim akhilus.thedev.me/luminahub — so a branch is the
+# one place that serves real paths without touching the website.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rpm-repository
+  cancel-in-progress: false
+
+env:
+  REPO_BASE: https://raw.githubusercontent.com/devakhilus/luminahub/rpm-repo/
+  KEEP_VERSIONS: "5"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Install createrepo_c
+        run: |
+          set -eu
+          if ! command -v createrepo_c >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends createrepo-c
+          fi
+          createrepo_c --version
+
+      - name: Take the release's .rpm files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="${{ github.event.release.tag_name }}"
+          if [ -z "$tag" ]; then
+            tag="$(gh release view --json tagName -q .tagName)"
+          fi
+          echo "release: $tag"
+          echo "$tag" > tag.txt
+          mkdir -p incoming
+          gh release download "$tag" --pattern '*.rpm' --dir incoming
+          ls -l incoming
+
+      - name: Collect the published repository branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if git ls-remote --exit-code --heads origin rpm-repo >/dev/null 2>&1; then
+            git clone --quiet --branch rpm-repo --single-branch \
+              "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" public
+          else
+            mkdir public
+            git -C public init --quiet
+            git -C public checkout --quiet -b rpm-repo
+            git -C public remote add origin \
+              "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+
+      - name: Rebuild the repository metadata
+        run: |
+          set -eu
+          cp -f incoming/*.rpm public/ 2>/dev/null || true
+
+          # Keep only the newest builds, so the branch stays small.
+          cd public
+          ls -1 *.rpm 2>/dev/null | sort -V | head -n "-${KEEP_VERSIONS}" | while read -r old; do
+            echo "dropping $old"
+            rm -f "$old"
+          done
+          cd ..
+
+          cat > public/luminahub.repo <<EOF
+[luminahub]
+name=LuminaHub - app store by Akhil Uthaman
+baseurl=${REPO_BASE}
+enabled=1
+gpgcheck=0
+repo_gpgcheck=0
+skip_if_unavailable=True
+EOF
+
+          createrepo_c --quiet --database --pretty public
+          ls -l public public/repodata
+          cat public/repodata/repomd.xml
+
+      - name: Publish to rpm-repo
+        run: |
+          set -eu
+          cd public
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "repository already up to date"
+            exit 0
+          fi
+          git commit --quiet -m "dnf repository: $(cat ../tag.txt)"
+          git push --force origin HEAD:rpm-repo
