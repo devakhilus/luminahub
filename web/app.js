@@ -38,11 +38,25 @@ function initials(app) {
   return app.name.slice(0, 2);
 }
 
-function iconNode(app, big) {
-  const node = el('div', 'icon' + (big ? ' big' : ''));
-  node.textContent = initials(app);
+// Real icon artwork from the machine's own icon theme, with the letter tile as the fallback.
+function paintIcon(node, app) {
+  node.textContent = '';
+  node.classList.remove('has-icon');
   node.style.background = `linear-gradient(145deg, ${app.color}, ${shade(app.color, -32)})`;
+  const img = el('img', 'icon-img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.addEventListener('load', () => node.classList.add('has-icon'));
+  img.addEventListener('error', () => img.remove());
+  img.src = '/api/icon?id=' + encodeURIComponent(app.id);
+  node.appendChild(img);
+  node.appendChild(el('span', 'icon-letters', initials(app)));
   return node;
+}
+
+function iconNode(app, big) {
+  return paintIcon(el('div', 'icon' + (big ? ' big' : '')), app);
 }
 
 function shade(hex, amount) {
@@ -1082,8 +1096,7 @@ function renderHero() {
 
 function openDetail(app) {
   state.current = app;
-  $('d-icon').textContent = initials(app);
-  $('d-icon').style.background = `linear-gradient(145deg, ${app.color}, ${shade(app.color, -32)})`;
+  paintIcon($('d-icon'), app);
   $('d-name').textContent = app.name;
   $('d-tagline').textContent = app.tagline;
   $('d-desc').textContent = app.description;

@@ -337,6 +337,7 @@ body::before {
 }
 
 .icon {
+  position: relative;
   width: 56px; height: 56px;
   flex: none;
   border-radius: 15px;
@@ -350,6 +351,20 @@ body::before {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 8px 18px -10px rgba(0, 0, 0, 0.9);
 }
 .icon.big { width: 76px; height: 76px; border-radius: 20px; font-size: 23px; }
+.icon-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 7px;
+  box-sizing: border-box;
+  object-fit: contain;
+  display: none;
+}
+.icon.big .icon-img { padding: 9px; }
+.icon.has-icon { background: transparent !important; box-shadow: none; }
+.icon.has-icon .icon-img { display: block; }
+.icon.has-icon .icon-letters { display: none; }
 
 .card-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;

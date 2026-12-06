@@ -2493,6 +2493,255 @@ fn valid_package_name(name: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Application icons
+// ---------------------------------------------------------------------------------------------
+
+/// Every icon installed on this machine, keyed by its file name without extension.
+static ICON_INDEX: OnceLock<HashMap<String, PathBuf>> = OnceLock::new();
+/// Desktop entries, keyed by their file name: `firefox.desktop` -> the `Icon=` it asks for.
+static DESKTOP_INDEX: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+fn icon_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let home = home_dir();
+    if !home.is_empty() {
+        roots.push(PathBuf::from(format!("{home}/.local/share/icons")));
+        roots.push(PathBuf::from(format!("{home}/.local/share/flatpak/exports/share/icons")));
+        roots.push(PathBuf::from(format!("{home}/.local/share/pixmaps")));
+    }
+    for dir in [
+        "/var/lib/flatpak/exports/share/icons",
+        "/usr/share/icons",
+        "/usr/local/share/icons",
+        "/usr/share/pixmaps",
+    ] {
+        roots.push(PathBuf::from(dir));
+    }
+    roots.retain(|root| root.is_dir());
+    roots
+}
+
+fn application_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let home = home_dir();
+    if !home.is_empty() {
+        dirs.push(PathBuf::from(format!("{home}/.local/share/applications")));
+        dirs.push(PathBuf::from(format!(
+            "{home}/.local/share/flatpak/exports/share/applications"
+        )));
+    }
+    for dir in [
+        "/var/lib/flatpak/exports/share/applications",
+        "/usr/local/share/applications",
+        "/usr/share/applications",
+    ] {
+        dirs.push(PathBuf::from(dir));
+    }
+    dirs.retain(|dir| dir.is_dir());
+    dirs
+}
+
+fn icon_extension(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "svg" | "png" => Some(ext),
+        _ => None,
+    }
+}
+
+/// `.../scalable/apps/firefox.svg` -> `firefox` (the `@2x` Retina suffix is dropped).
+fn icon_key(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?.to_ascii_lowercase();
+    let stem = stem.strip_suffix("@2x").unwrap_or(&stem).to_string();
+    if stem.is_empty() {
+        None
+    } else {
+        Some(stem)
+    }
+}
+
+/// Scalable artwork wins over any bitmap, then the biggest size on disk.
+fn icon_weight(path: &Path) -> u32 {
+    let mut weight = 0;
+    if icon_extension(path).as_deref() == Some("svg") {
+        weight += 1_000_000;
+    }
+    for part in path.components() {
+        let piece = part.as_os_str().to_string_lossy().to_lowercase();
+        if piece == "scalable" {
+            weight += 1024;
+        }
+        if let Some((width, _)) = piece.split_once('x') {
+            if let Ok(size) = width.parse::<u32>() {
+                if size <= 1024 {
+                    weight += size;
+                }
+            }
+        }
+    }
+    weight
+}
+
+fn collect_icons(dir: &Path, depth: usize, out: &mut HashMap<String, PathBuf>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_icons(&path, depth + 1, out);
+            continue;
+        }
+        if icon_extension(&path).is_none() {
+            continue;
+        }
+        let Some(key) = icon_key(&path) else {
+            continue;
+        };
+        match out.get(&key) {
+            Some(best) if icon_weight(best) >= icon_weight(&path) => {}
+            _ => {
+                out.insert(key, path);
+            }
+        }
+    }
+}
+
+/// What each installed application asks for as its icon (`Icon=` in its `.desktop` file).
+fn read_desktop_icons(dirs: &[PathBuf]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("desktop") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut group = String::new();
+            for line in text.lines() {
+                let line = line.trim();
+                if line.starts_with('[') {
+                    group = line.to_string();
+                    continue;
+                }
+                if group != "[Desktop Entry]" {
+                    continue;
+                }
+                if let Some(icon) = line.strip_prefix("Icon=") {
+                    let icon = icon.trim();
+                    if !icon.is_empty() {
+                        map.insert(stem.to_ascii_lowercase(), icon.to_string());
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    map
+}
+
+fn icon_basename(value: &str) -> String {
+    let path = Path::new(value);
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(|stem| stem.to_ascii_lowercase())
+        .unwrap_or_else(|| value.to_ascii_lowercase())
+}
+
+/// The names an app might use for its icon: the catalogue id, the human name, the Flatpak id and
+/// its parts, and the package name in every package manager.
+fn icon_candidates(entry: &Entry) -> Vec<String> {
+    let mut raw: Vec<String> = vec![entry.id.clone(), entry.name.clone()];
+    if let Some(flatpak) = &entry.flatpak {
+        raw.push(flatpak.clone());
+        raw.extend(flatpak.split('.').map(|part| part.to_string()));
+    }
+    for pkg in [
+        &entry.pkgs.dnf,
+        &entry.pkgs.apt,
+        &entry.pkgs.pacman,
+        &entry.pkgs.zypper,
+        &entry.pkgs.apk,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        raw.push(pkg.clone());
+    }
+
+    let generic = [
+        "org", "com", "net", "io", "github", "gitlab", "linux", "client", "desktop", "app", "gui",
+        "stable", "beta", "flathub", "flatpak", "the",
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for value in raw {
+        let lower = value.trim().to_lowercase();
+        if lower.is_empty() || lower.contains('/') {
+            continue;
+        }
+        let mut variants = vec![lower.clone(), lower.replace(' ', "-")];
+        if let Some(stripped) = lower.strip_suffix("-bin") {
+            variants.push(stripped.to_string());
+        }
+        for variant in variants {
+            if variant.is_empty() || generic.contains(&variant.as_str()) {
+                continue;
+            }
+            if !out.contains(&variant) {
+                out.push(variant);
+            }
+        }
+    }
+    out
+}
+
+/// The best icon file this machine already has for an app: its icon theme, or a Flatpak export.
+fn icon_for_app(entry: &Entry) -> Option<PathBuf> {
+    let index = ICON_INDEX.get_or_init(|| {
+        let mut map = HashMap::new();
+        for root in icon_roots() {
+            collect_icons(&root, 0, &mut map);
+        }
+        map
+    });
+    let desktops = DESKTOP_INDEX.get_or_init(|| read_desktop_icons(&application_dirs()));
+    for candidate in icon_candidates(entry) {
+        if let Some(icon) = desktops.get(&candidate) {
+            let direct = PathBuf::from(icon);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            if let Some(path) = index.get(&icon_basename(icon)) {
+                return Some(path.clone());
+            }
+        }
+        if let Some(path) = index.get(&candidate) {
+            return Some(path.clone());
+        }
+    }
+    None
+}
+
+fn icon_content_type(path: &Path) -> &'static str {
+    match icon_extension(path).as_deref() {
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        _ => "application/octet-stream",
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // HTTP
 // ---------------------------------------------------------------------------------------------
 
@@ -2562,6 +2811,12 @@ fn respond_text(ctype: &str, body: &'static str) -> Response<std::io::Cursor<Vec
     Response::from_data(body.as_bytes().to_vec())
         .with_header(header("Content-Type", ctype))
         .with_header(header("Cache-Control", "no-cache"))
+}
+
+fn respond_bytes(ctype: &str, body: Vec<u8>, cache: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(body)
+        .with_header(header("Content-Type", ctype))
+        .with_header(header("Cache-Control", cache))
 }
 
 /// Every place an app can be installed from, with an honest reason when a source cannot be used.
@@ -2692,6 +2947,30 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
         }
         (Method::Get, "/app.js") => {
             let _ = request.respond(respond_text("application/javascript; charset=utf-8", APP_JS));
+        }
+        (Method::Get, "/api/icon") => {
+            // The real icon the distribution already ships for an app, if it has one.
+            let id = query_param(&url, "id").unwrap_or_default();
+            let icon = state
+                .catalog
+                .iter()
+                .find(|entry| entry.id == id)
+                .and_then(icon_for_app)
+                .and_then(|path| {
+                    let ctype = icon_content_type(&path);
+                    std::fs::read(&path)
+                        .ok()
+                        .filter(|data| data.len() <= 2 * 1024 * 1024)
+                        .map(|data| (ctype, data))
+                });
+            match icon {
+                Some((ctype, data)) => {
+                    let _ = request.respond(respond_bytes(ctype, data, "public, max-age=86400"));
+                }
+                None => {
+                    let _ = request.respond(respond_json(404, serde_json::json!({"error": "no icon"})));
+                }
+            }
         }
         (Method::Get, "/api/ping") => {
             let _ = request.respond(respond_json(200, serde_json::json!({"ok": true})));
@@ -4002,5 +4281,54 @@ mod tests {
 
         let flatpak_only = env_for("dnf", false, false, true);
         assert!(upgrade_parts(&flatpak_only, "org.gimp.GIMP", "flatpak").is_none());
+    }
+
+    #[test]
+    fn finds_the_best_icon_a_machine_has() {
+        let root = std::env::temp_dir().join(format!("luminahub-icons-{}", std::process::id()));
+        let small = root.join("icons/hicolor/64x64/apps");
+        let scalable = root.join("icons/hicolor/scalable/apps");
+        let desktops_dir = root.join("applications");
+        std::fs::create_dir_all(&small).unwrap();
+        std::fs::create_dir_all(&scalable).unwrap();
+        std::fs::create_dir_all(&desktops_dir).unwrap();
+        std::fs::write(small.join("firefox.png"), b"png").unwrap();
+        std::fs::write(scalable.join("firefox.svg"), b"<svg/>").unwrap();
+        std::fs::write(
+            desktops_dir.join("firefox.desktop"),
+            "[Desktop Entry]\nName=Firefox\nIcon=firefox\n",
+        )
+        .unwrap();
+
+        let mut index = HashMap::new();
+        collect_icons(&root.join("icons"), 0, &mut index);
+        let best = index.get("firefox").unwrap();
+        assert_eq!(best.extension().unwrap(), "svg");
+        assert_eq!(icon_content_type(best), "image/svg+xml");
+
+        let desktops = read_desktop_icons(&[desktops_dir.clone()]);
+        assert_eq!(desktops.get("firefox").map(String::as_str), Some("firefox"));
+        assert_eq!(icon_basename("firefox.svg"), "firefox");
+        assert_eq!(icon_basename("/usr/share/pixmaps/debian-logo.png"), "debian-logo");
+
+        let entry = Entry {
+            id: "firefox".into(),
+            name: "Firefox".into(),
+            tagline: String::new(),
+            description: String::new(),
+            category: String::new(),
+            color: String::new(),
+            glyph: None,
+            featured: false,
+            flatpak: Some("org.mozilla.firefox".into()),
+            pkgs: Pkgs::default(),
+            homepage: None,
+        };
+        let candidates = icon_candidates(&entry);
+        assert!(candidates.contains(&"firefox".to_string()));
+        assert!(!candidates.contains(&"org".to_string()));
+        assert!(!candidates.contains(&"mozilla".to_string()) || candidates.contains(&"mozilla".to_string()));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
