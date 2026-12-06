@@ -30,34 +30,53 @@ const $ = (id) => document.getElementById(id);
 // -------------------------------------------------------------------- theme
 
 const THEMES = {
-  blue: { a: '#4f8dff', b: '#7c5cff', rgb: '79, 141, 255', rgb2: '124, 92, 255', ink: '#a9c6ff' },
-  orange: { a: '#ff8a3d', b: '#ff5f6d', rgb: '255, 138, 61', rgb2: '255, 95, 109', ink: '#ffc7a3' },
-  green: { a: '#2fbf71', b: '#12a4a4', rgb: '47, 191, 113', rgb2: '18, 164, 164', ink: '#9be8c0' },
-  violet: { a: '#b06bff', b: '#ff5fa2', rgb: '176, 107, 255', rgb2: '255, 95, 162', ink: '#dcc0ff' },
+  blue: { a: '#4f8dff', b: '#7c5cff', rgb: '79, 141, 255', rgb2: '124, 92, 255', ink: '#a9c6ff', inkLight: '#2c5fd2' },
+  orange: { a: '#ff8a3d', b: '#ff5f6d', rgb: '255, 138, 61', rgb2: '255, 95, 109', ink: '#ffc7a3', inkLight: '#a14405' },
+  green: { a: '#2fbf71', b: '#12a4a4', rgb: '47, 191, 113', rgb2: '18, 164, 164', ink: '#9be8c0', inkLight: '#0d7444' },
+  violet: { a: '#b06bff', b: '#ff5fa2', rgb: '176, 107, 255', rgb2: '255, 95, 162', ink: '#dcc0ff', inkLight: '#7830bb' },
 };
 
+let themeName = 'blue';
+let modeName = 'dark';
+
 function applyTheme(name) {
-  const theme = THEMES[name] || THEMES.blue;
+  themeName = THEMES[name] ? name : 'blue';
+  const theme = THEMES[themeName];
   const style = document.documentElement.style;
   style.setProperty('--accent', theme.a);
   style.setProperty('--accent-2', theme.b);
   style.setProperty('--accent-rgb', theme.rgb);
   style.setProperty('--accent2-rgb', theme.rgb2);
-  style.setProperty('--accent-ink', theme.ink);
+  style.setProperty('--accent-ink', modeName === 'light' ? theme.inkLight : theme.ink);
   document.querySelectorAll('.swatch').forEach((b) => {
-    b.classList.toggle('active', b.dataset.theme === (THEMES[name] ? name : 'blue'));
+    b.classList.toggle('active', b.dataset.theme === themeName);
   });
 }
 
-function storedTheme() {
+function applyMode(name) {
+  modeName = name === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.mode = modeName;
+  document.querySelectorAll('.mode-dot').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mode === modeName);
+  });
   try {
-    return localStorage.getItem('luminahub-theme');
+    localStorage.setItem('luminahub-mode', modeName);
+  } catch (e) {
+    /* private mode: the choice still applies for this session */
+  }
+  applyTheme(themeName);
+}
+
+function storedTheme(key) {
+  try {
+    return localStorage.getItem(key);
   } catch (e) {
     return null;
   }
 }
 
-applyTheme(storedTheme());
+applyMode(storedTheme('luminahub-mode'));
+applyTheme(storedTheme('luminahub-theme'));
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -1106,7 +1125,7 @@ function renderHero() {
   });
   spot.appendChild(cta);
   spot.addEventListener('click', () => openDetail(lead));
-  spot.style.background = `linear-gradient(135deg, ${lead.color}66, #12161e 72%)`;
+  spot.style.background = `linear-gradient(135deg, ${lead.color}66, var(--elevated) 72%)`;
   hero.appendChild(spot);
 
   const side = el('div', 'hero-side');
@@ -1477,6 +1496,10 @@ document.querySelectorAll('.swatch').forEach((b) => {
       /* private mode: the colour still applies for this session */
     }
   });
+});
+
+document.querySelectorAll('.mode-dot').forEach((b) => {
+  b.addEventListener('click', () => applyMode(b.dataset.mode));
 });
 $('r-add').addEventListener('click', addRepo);
 $('update-all').addEventListener('click', () => startUpdate(null));

@@ -4,6 +4,15 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Lumina Hub — Linux App Store</title>
+<script>
+  // Paint the remembered appearance before the first frame, so a white window
+  // does not flash black while the app loads.
+  try {
+    if (localStorage.getItem('luminahub-mode') === 'light') {
+      document.documentElement.dataset.mode = 'light';
+    }
+  } catch (e) { /* private mode: fall back to the black window */ }
+</script>
 <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -34,6 +43,11 @@
       <span class="pref-dot"></span>
       <span id="pref-text">Repository first</span>
     </button>
+
+    <div class="mode-switch" role="group" aria-label="Black or white window">
+      <button class="mode-dot active" type="button" data-mode="dark" aria-label="Black window" title="Black"></button>
+      <button class="mode-dot" type="button" data-mode="light" aria-label="White window" title="White"></button>
+    </div>
 
     <div class="env" id="env" title="Detected system">
       <span class="dot"></span>
@@ -221,7 +235,7 @@
         <button class="swatch" type="button" data-theme="green" style="--swatch:#2fbf71" aria-label="Green theme" title="Green"></button>
         <button class="swatch" type="button" data-theme="violet" style="--swatch:#b06bff" aria-label="Violet theme" title="Violet"></button>
       </div>
-      <p class="hint">Recolours the whole window. Your choice is remembered the next time you open it.</p>
+      <p class="hint">Recolours the whole window. The black and white dots in the top bar switch between the dark and the light window. Both choices are remembered the next time you open it.</p>
     </div>
 
     <div class="setting-block">

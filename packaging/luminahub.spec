@@ -1,5 +1,5 @@
 Name:           luminahub
-Version:        0.6.4
+Version:        0.6.5
 Release:        1%{?dist}
 Summary:        Lumina Hub by Akhil Uthaman - app store for every Linux distribution
 License:        MIT
@@ -43,6 +43,10 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/lum
 /usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %changelog
+* Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.5-1
+- The top bar has a black and white switch: the window can now be dark (black) or light
+  (white), and the choice is remembered the next time the window opens.
+
 * Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.6.4-1
 - The window title, the menu entry and the close prompt now read "Lumina Hub".
 - Settings has a theme colour switcher (blue, orange, green or violet), remembered
