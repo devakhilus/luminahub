@@ -87,7 +87,7 @@ jobs:
 
           {
             echo '[luminahub]'
-            echo 'name=LuminaHub - app store by Akhil Uthaman'
+            echo 'name=Lumina Hub - app store by Akhil Uthaman'
             echo "baseurl=${REPO_BASE}"
             echo 'enabled=1'
             echo 'gpgcheck=0'
