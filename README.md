@@ -119,7 +119,7 @@ Chromium app window, then Firefox, then your default browser.
 | Installed state | `rpm -qa`, `dpkg-query`, `pacman -Qq`, `apk info`, `flatpak list` (cached for 4 s) |
 | Install source | Chosen per app in the UI: the distribution's repository or Flatpak (Flathub, per-user) |
 | Repository search | The package manager's own search, parsed and cached for two minutes |
-| Updates | `dnf repoquery --upgrades` (or `check-update`), `zypper list-updates`, `apt-get -s upgrade`, `pacman -Qu`, `flatpak remote-ls --updates` (cached for a minute) |
+| Updates | `dnf repoquery --upgrades` (or `check-update`), `zypper list-updates`, `apt-get -s upgrade`, `pacman -Qu`, `flatpak remote-ls --updates` (cached for a minute); the refresh button also passes `--refresh` to dnf/zypper so a new release is not hidden behind the package manager's metadata cache |
 | Repositories | `/etc/yum.repos.d`, `/etc/zypp/repos.d`, `/etc/apt/sources.list(.d)`, `/etc/pacman.conf`; changes run through the same privilege chain as installs |
 | Preference | Saved in `~/.config/luminahub/settings.json` |
 | Privilege | `pkexec` → passwordless `sudo` → a terminal window for the password → root when already root |

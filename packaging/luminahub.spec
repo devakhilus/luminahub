@@ -1,5 +1,5 @@
 Name:           luminahub
-Version:        0.7.0
+Version:        0.7.1
 Release:        1%{?dist}
 Summary:        Lumina Hub by Akhil Uthaman - app store for every Linux distribution
 License:        MIT
@@ -36,6 +36,7 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/applications/LuminaHub.desktop 
 install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/luminahub.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %files
+%defattr(-,root,root,-)
 /usr/bin/luminahub-gui
 /usr/lib/luminahub/luminahub
 /usr/lib/luminahub/luminahub-window
@@ -43,6 +44,11 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/lum
 /usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %changelog
+* Mon Dec 07 2026 Akhil Uthaman <akhil@localhost> - 0.7.1-1
+- Updates: the refresh button now asks dnf for fresh repository metadata, so a new
+  release shows up right away instead of after dnf's 48-hour cache, and without
+  running `sudo dnf clean all` first.
+
 * Sun Dec 06 2026 Akhil Uthaman <akhil@localhost> - 0.7.0-1
 - The detail window now shows real screenshots of every app, two per app, shipped
   inside the binary so they work with no network at all.

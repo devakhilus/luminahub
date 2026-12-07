@@ -2252,7 +2252,7 @@ struct UpdateItem {
 }
 
 /// The package manager command that lists pending updates.
-fn updates_argv(env: &Environment) -> Option<Vec<String>> {
+fn updates_argv(env: &Environment, refresh: bool) -> Option<Vec<String>> {
     Some(match env.pm.as_str() {
         "dnf" => vec![
             "sh".into(),
@@ -2261,14 +2261,23 @@ fn updates_argv(env: &Environment) -> Option<Vec<String>> {
             // `check-update` columns only when that query is not available.
             "out=$(dnf -q --color=never repoquery --upgrades --qf '%{name}\t%{version}-%{release}\t%{repoid}' 2>/dev/null); \
              if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; else dnf -q --color=never check-update 2>/dev/null; fi"
-                .into(),
+            // A manual check asks dnf for fresh repository metadata. Without this it
+            // answers from its per-user cache, which can be up to 48 hours old and which
+            // `sudo dnf clean all` never clears (that only empties root's cache).
+            .replace("dnf -q ", if refresh { "dnf -q --refresh " } else { "dnf -q " }),
         ],
-        "zypper" => vec![
-            "zypper".into(),
-            "--non-interactive".into(),
-            "--no-color".into(),
-            "list-updates".into(),
-        ],
+        "zypper" => {
+            let mut argv: Vec<String> = vec![
+                "zypper".into(),
+                "--non-interactive".into(),
+                "--no-color".into(),
+            ];
+            if refresh {
+                argv.push("--refresh".into());
+            }
+            argv.push("list-updates".into());
+            argv
+        }
         "apt" => vec![
             "apt-get".into(),
             "-s".into(),
@@ -2513,12 +2522,17 @@ fn flatpak_updates(env: &Environment) -> Vec<UpdateItem> {
 }
 
 /// Everything that can be updated right now, from the distribution and from Flatpak.
-fn check_updates(env: &Environment) -> (Vec<UpdateItem>, String) {
+fn check_updates(env: &Environment, refresh: bool) -> (Vec<UpdateItem>, String) {
     let mut items: Vec<UpdateItem> = Vec::new();
     let mut error = String::new();
 
-    match updates_argv(env) {
-        Some(argv) => match run_timeout(&argv[0], argv[1..].to_vec(), 45) {
+    match updates_argv(env, refresh) {
+        // Fetching fresh metadata takes longer than reading the cache.
+        Some(argv) => match run_timeout(
+            &argv[0],
+            argv[1..].to_vec(),
+            if refresh { 120 } else { 45 },
+        ) {
             Some((_ok, text)) => items = parse_updates_output(&env.pm, &text),
             None => {
                 error = format!(
@@ -3384,7 +3398,7 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
                 }
             }
             let env = state.env();
-            let (items, error) = check_updates(&env);
+            let (items, error) = check_updates(&env, force);
             let count = items.len();
             let value = serde_json::json!({
                 "items": items,
@@ -4545,6 +4559,35 @@ mod tests {
 
         let flatpak_only = env_for("dnf", false, false, true);
         assert!(upgrade_parts(&flatpak_only, "org.gimp.GIMP", "flatpak").is_none());
+    }
+
+    #[test]
+    fn only_a_manual_check_refreshes_the_repository_metadata() {
+        let dnf = env_for("dnf", true, true, true);
+        let auto = updates_argv(&dnf, false).unwrap().join(" ");
+        assert!(!auto.contains("--refresh"));
+        let manual = updates_argv(&dnf, true).unwrap().join(" ");
+        // Both the repoquery and the check-update fallback get the flag.
+        assert_eq!(manual.matches("--refresh").count(), 2);
+        assert!(manual.contains("repoquery --upgrades"));
+        // The shell snippet itself still parses.
+        let argv = updates_argv(&dnf, true).unwrap();
+        assert_eq!(argv[0], "sh");
+        assert!(std::process::Command::new("sh")
+            .args(["-n", "-c", &argv[2]])
+            .status()
+            .unwrap()
+            .success());
+
+        let suse = env_for("zypper", true, true, true);
+        assert!(!updates_argv(&suse, false)
+            .unwrap()
+            .join(" ")
+            .contains("--refresh"));
+        assert!(updates_argv(&suse, true)
+            .unwrap()
+            .join(" ")
+            .contains("--refresh"));
     }
 
     #[test]
