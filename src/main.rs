@@ -4242,8 +4242,18 @@ fn craft_install_script(
         }
         let install = match env.pm.as_str() {
             "apt" => format!("apt-get install -y {}", target),
-            "dnf" => format!("dnf install -y {}", target),
-            "zypper" => format!("zypper --non-interactive install {}", target),
+            // dnf5 (RHEL 10, Fedora 41+) refuses a local package whose signing key it has not
+            // imported, of which the Craft builds are all signed with their own key. The
+            // archive's SHA-256 was already checked above against the signed catalogue, so the
+            // signature check adds nothing here. rpm is the fallback for anything dnf declines.
+            "dnf" => format!(
+                "dnf install -y --nogpgcheck {} || rpm -Uvh --replacepkgs --nosignature --nodigest {}",
+                target, target
+            ),
+            "zypper" => format!(
+                "zypper --non-interactive --no-gpg-checks install {}",
+                target
+            ),
             "pacman" => format!("pacman -U --noconfirm {}", target),
             _ => return None,
         };

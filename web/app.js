@@ -1169,10 +1169,29 @@ function pollCraft(app) {
       toast(`${app.name} is ready.`, 'ok');
       await loadCraft(true);
     } else {
-      toast(`${app.name}: the install stopped with an error. Check the log below.`, 'err');
+      const reason = craftErrorLine(job.lines);
+      toast(
+        `${app.name}: the install stopped. ${reason || 'The log at the top of Craft apps has the details.'}`,
+        'err'
+      );
     }
     renderCraft();
   }, 800);
+}
+
+// The one line worth reading when a job stops: the last line that names a problem, or the last
+// line there is. The whole log stays on screen above the cards.
+function craftErrorLine(lines) {
+  const clean = (lines || []).map((l) => (l || '').trim()).filter(Boolean);
+  const cue = /(error|fail|denied|dismissed|cannot|can't|not found|no space|not signed|unable|conflict)/i;
+  const pick = (line) => {
+    const one = line.replace(/\s+/g, ' ');
+    return one.length > 170 ? one.slice(0, 167) + '…' : one;
+  };
+  for (let i = clean.length - 1; i >= 0; i -= 1) {
+    if (cue.test(clean[i])) return pick(clean[i]);
+  }
+  return clean.length ? pick(clean[clean.length - 1]) : '';
 }
 
 function renderCraftJob() {
@@ -1184,6 +1203,7 @@ function renderCraftJob() {
     panel.hidden = true;
     return;
   }
+  const wasHidden = panel.hidden;
   panel.hidden = false;
   $('c-job-msg').textContent = job.message || (job.state === 'running' ? 'Working…' : job.state);
   $('c-job-pct').textContent = job.percent ? job.percent + '%' : '';
@@ -1204,6 +1224,8 @@ function renderCraftJob() {
   const log = $('c-log');
   log.textContent = (job.lines || []).slice(-40).join('\n');
   log.scrollTop = log.scrollHeight;
+  // A job that starts while the person is reading cards further down should not be missed.
+  if (wasHidden) panel.scrollIntoView({ block: 'nearest' });
 }
 
 // ------------------------------------------------------------------ rendering
