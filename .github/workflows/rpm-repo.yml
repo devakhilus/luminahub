@@ -100,7 +100,10 @@ jobs:
           cat public/luminahub.repo
 
           # gzip keeps the metadata readable for older dnf/yum; zstd is only in newer ones.
-          createrepo_c --quiet --database --pretty --general-compress-type=gz public
+          # Keep the last two metadata generations: a machine that still has an older repomd.xml
+          # cached (dnf keeps it for up to 48 hours) then finds the files it asks for instead of
+          # a 404 while the repository is being rebuilt.
+          createrepo_c --quiet --database --pretty --general-compress-type=gz --retain-old-md 2 public
           ls -l public public/repodata
           cat public/repodata/repomd.xml
 
