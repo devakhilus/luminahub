@@ -23,7 +23,6 @@ const state = {
   pkgJobs: {},
   updates: { items: [], error: '', loading: false, at: 0 },
   updateJobs: {},
-  craft: { apps: [], error: '', loading: false, at: 0, filter: 'all', jobs: {} },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -240,7 +239,7 @@ function updatePrefPill() {
 function scheduleRepoSearch() {
   clearTimeout(state.searchTimer);
   const q = state.q.trim();
-  if (state.cat === '__installed' || state.cat === '__updates' || state.cat === '__craft' || q.length < 2) {
+  if (state.cat === '__installed' || state.cat === '__updates' || q.length < 2) {
     state.repoResults = [];
     state.repoError = '';
     const section = $('repo-section');
@@ -955,279 +954,6 @@ function pollUpdate(key) {
   }, 800);
 }
 
-// ------------------------------------------------------------------ craft apps
-
-function craftFilter() {
-  return state.craft.filter || 'all';
-}
-
-async function loadCraft(force) {
-  const st = state.craft;
-  if (st.loading) return;
-  st.loading = true;
-  renderCraft();
-  try {
-    const res = await fetch('/api/craft' + (force ? '?refresh=1' : ''));
-    const data = await res.json();
-    st.apps = data.apps || [];
-    st.error = data.error || '';
-    st.at = data.checked || 0;
-  } catch (e) {
-    st.error = 'Could not read the Craft catalogue. Is Lumina Hub still running?';
-  }
-  st.loading = false;
-  renderCraft();
-  renderCraftBadge();
-}
-
-function renderCraftBadge() {
-  const badge = $('craft-badge');
-  if (!badge) return;
-  const count = state.craft.apps.filter((a) => a.update).length;
-  badge.textContent = String(count);
-  badge.hidden = count === 0;
-}
-
-function visibleCraft() {
-  const list = state.craft.apps;
-  const filter = craftFilter();
-  if (filter === 'installed') return list.filter((a) => a.installed);
-  if (filter === 'updates') return list.filter((a) => a.update);
-  return list;
-}
-
-function craftIcon(app) {
-  const node = el('div', 'icon');
-  const color = app.color || '#5b7cfa';
-  node.style.background = `linear-gradient(145deg, ${color}, ${shade(color, -34)})`;
-  node.appendChild(el('span', 'icon-letters', (app.name || '?').slice(0, 2)));
-  if (app.icon) {
-    const img = el('img', 'icon-img');
-    img.alt = '';
-    // Eager, because the tile hides the picture until it arrives: a lazy image inside a
-    // hidden box is never considered worth fetching.
-    img.loading = 'eager';
-    img.decoding = 'async';
-    img.addEventListener('load', () => node.classList.add('has-icon'));
-    img.addEventListener('error', () => img.remove());
-    // The store fetches and keeps the artwork, so the window draws it offline too.
-    img.src = '/api/craft/icon?id=' + encodeURIComponent(app.id);
-    node.appendChild(img);
-  }
-  return node;
-}
-
-function craftCard(app) {
-  const card = el('article', 'card craft-card');
-  const top = el('div', 'card-top');
-  top.appendChild(craftIcon(app));
-
-  const body = el('div', 'card-body');
-  const titleRow = el('div', 'title-row');
-  titleRow.appendChild(el('h3', null, app.name));
-  if (app.update) titleRow.appendChild(el('span', 'card-flag', 'Update'));
-  body.appendChild(titleRow);
-  body.appendChild(el('p', 'tag', app.tagline));
-
-  const meta = el('div', 'craft-meta');
-  meta.appendChild(el('span', 'chip', 'v' + app.version));
-  if (app.installed && app.installed_version && app.installed_version !== app.version) {
-    meta.appendChild(el('span', 'chip', 'you have ' + app.installed_version));
-  }
-  body.appendChild(meta);
-  top.appendChild(body);
-  card.appendChild(top);
-
-  const foot = el('div', 'card-foot');
-  const left = el('div', 'card-meta');
-  left.appendChild(el('span', 'src', app.publisher || 'ArtCraft'));
-  foot.appendChild(left);
-
-  const job = state.craft.jobs[app.id];
-  if (job && job.state === 'running') {
-    foot.appendChild(el('span', 'chip', job.percent ? job.percent + '%' : 'Working…'));
-  } else if (app.installed && !app.update) {
-    foot.appendChild(el('span', 'pill-installed', '✓ Installed'));
-  } else {
-    const btn = el('button', 'btn btn-primary btn-mini', app.installed ? 'Update' : 'Install');
-    if (!app.available) {
-      btn.textContent = 'Unavailable';
-      btn.className = 'btn btn-ghost btn-mini';
-      btn.disabled = true;
-      btn.title = app.reason || '';
-    } else {
-      if (app.needs_password) btn.title = 'Your system asks for the password in a terminal window';
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        startCraft(app);
-      });
-    }
-    foot.appendChild(btn);
-  }
-  card.appendChild(foot);
-
-  card.addEventListener('click', () => {
-    if (app.page) window.open(app.page, '_blank', 'noreferrer');
-  });
-  return card;
-}
-
-function renderCraft() {
-  const st = state.craft;
-  if (!$('craft-grid')) return;
-  const list = visibleCraft();
-  $('craft-installed-count').textContent = String(st.apps.filter((a) => a.installed).length);
-  $('craft-update-count').textContent = String(st.apps.filter((a) => a.update).length);
-  $('craft-note').textContent = st.apps.length
-    ? `${st.apps.length} apps in the suite`
-    : st.loading
-      ? 'reading the catalogue…'
-      : '';
-  document.querySelectorAll('[data-craft-filter]').forEach((b) => {
-    b.classList.toggle('active', b.dataset.craftFilter === craftFilter());
-  });
-  $('craft-hint').textContent = st.error
-    ? st.error
-    : st.apps.length
-      ? 'Installed from the same signed release the Craft launcher uses, with its SHA-256 checked first.'
-      : '';
-
-  const grid = $('craft-grid');
-  grid.textContent = '';
-  for (const app of list) grid.appendChild(craftCard(app));
-
-  const empty = $('craft-empty');
-  if (!st.apps.length) {
-    empty.hidden = false;
-    empty.querySelector('h3').textContent = st.loading ? 'Reading the Craft catalogue…' : 'Craft apps are out of reach';
-    empty.querySelector('p').textContent = st.loading
-      ? 'One request lists the whole suite.'
-      : st.error || 'Press “Refresh the catalogue” to try again.';
-  } else if (!list.length) {
-    empty.hidden = false;
-    const updates = craftFilter() === 'updates';
-    empty.querySelector('h3').textContent = updates ? 'Every Craft app is up to date' : 'Nothing installed yet';
-    empty.querySelector('p').textContent = updates
-      ? 'No newer release than the one on this computer.'
-      : 'Pick an app above and it lands in your applications menu.';
-  } else {
-    empty.hidden = true;
-  }
-  renderCraftJob();
-}
-
-async function startCraft(app) {
-  const { ok, data } = await postJson('/api/craft/install', { id: app.id });
-  if (!ok) {
-    toast(data.error || 'Could not start the install.', 'err');
-    if (data.command) copyCommand(data.command);
-    return;
-  }
-  if (data.state === 'terminal') {
-    toast(`Finish the install in the ${data.terminal} window, then press Refresh.`, 'ok');
-    return;
-  }
-  if (data.state === 'manual') {
-    copyCommand(data.command);
-    return;
-  }
-  const job = data.job || {};
-  state.craft.jobs[app.id] = {
-    id: job.id,
-    state: 'running',
-    percent: 0,
-    message: job.message || 'Working…',
-    lines: job.log || [],
-  };
-  toast(`${app.installed ? 'Updating' : 'Installing'} ${app.name}…`, '');
-  renderCraft();
-  pollCraft(app);
-}
-
-function pollCraft(app) {
-  const job = state.craft.jobs[app.id];
-  if (!job || !job.id) return;
-  setTimeout(async () => {
-    try {
-      const res = await fetch('/api/job/' + job.id);
-      if (res.ok) {
-        const data = await res.json();
-        job.state = data.state;
-        job.percent = data.percent;
-        job.message = data.message;
-        job.lines = data.log || [];
-      }
-    } catch (e) {
-      /* transient, keep polling */
-    }
-    if (job.state === 'running') {
-      renderCraft();
-      pollCraft(app);
-      return;
-    }
-    if (job.state === 'done') {
-      toast(`${app.name} is ready.`, 'ok');
-      await loadCraft(true);
-    } else {
-      const reason = craftErrorLine(job.lines);
-      toast(
-        `${app.name}: the install stopped. ${reason || 'The log at the top of Craft apps has the details.'}`,
-        'err'
-      );
-    }
-    renderCraft();
-  }, 800);
-}
-
-// The one line worth reading when a job stops: the last line that names a problem, or the last
-// line there is. The whole log stays on screen above the cards.
-function craftErrorLine(lines) {
-  const clean = (lines || []).map((l) => (l || '').trim()).filter(Boolean);
-  const cue = /(error|fail|denied|dismissed|cannot|can't|not found|no space|not signed|unable|conflict)/i;
-  const pick = (line) => {
-    const one = line.replace(/\s+/g, ' ');
-    return one.length > 170 ? one.slice(0, 167) + '…' : one;
-  };
-  for (let i = clean.length - 1; i >= 0; i -= 1) {
-    if (cue.test(clean[i])) return pick(clean[i]);
-  }
-  return clean.length ? pick(clean[clean.length - 1]) : '';
-}
-
-function renderCraftJob() {
-  const panel = $('c-job');
-  if (!panel) return;
-  const jobs = Object.values(state.craft.jobs || {}).filter((j) => j && j.state);
-  const job = jobs.find((j) => j.state === 'running') || jobs[jobs.length - 1];
-  if (!job) {
-    panel.hidden = true;
-    return;
-  }
-  const wasHidden = panel.hidden;
-  panel.hidden = false;
-  $('c-job-msg').textContent = job.message || (job.state === 'running' ? 'Working…' : job.state);
-  $('c-job-pct').textContent = job.percent ? job.percent + '%' : '';
-  const bar = $('c-job-bar');
-  bar.classList.remove('indeterminate');
-  bar.style.background = '';
-  if (job.state === 'done') {
-    bar.style.width = '100%';
-  } else if (job.percent > 0) {
-    bar.style.width = job.percent + '%';
-  } else if (job.state === 'running') {
-    bar.style.width = '40%';
-    bar.classList.add('indeterminate');
-  } else {
-    bar.style.width = '100%';
-    bar.style.background = 'var(--danger)';
-  }
-  const log = $('c-log');
-  log.textContent = (job.lines || []).slice(-40).join('\n');
-  log.scrollTop = log.scrollHeight;
-  // A job that starts while the person is reading cards further down should not be missed.
-  if (wasHidden) panel.scrollIntoView({ block: 'nearest' });
-}
-
 // ------------------------------------------------------------------ rendering
 
 function visibleApps() {
@@ -1264,7 +990,6 @@ function setCategory(cat) {
   renderGrid();
   scheduleRepoSearch();
   if (cat === '__updates') loadUpdates(false);
-  if (cat === '__craft') loadCraft(false);
 }
 
 function actionNode(app) {
@@ -1363,20 +1088,12 @@ function cardNode(app) {
 
 function renderGrid() {
   const isUpdates = state.cat === '__updates';
-  const isCraft = state.cat === '__craft';
-  $('discover').hidden = isUpdates || isCraft;
+  $('discover').hidden = isUpdates;
   $('updates-view').hidden = !isUpdates;
-  $('craft-view').hidden = !isCraft;
   if (isUpdates) {
     $('repo-section').hidden = true;
-    $('hero').hidden = true;
+    renderHero();
     renderUpdates();
-    return;
-  }
-  if (isCraft) {
-    $('repo-section').hidden = true;
-    $('hero').hidden = true;
-    renderCraft();
     return;
   }
   const list = visibleApps();
@@ -1757,8 +1474,6 @@ async function bootstrap() {
     renderSidebar();
     renderGrid();
     loadUpdates(false);
-    // The Craft catalogue is one request; read it in the background so the badge is honest.
-    setTimeout(() => loadCraft(false), 1800);
   } catch (e) {
     $('env-text').textContent = 'Offline';
     $('grid').innerHTML = '';
@@ -1801,7 +1516,7 @@ function toast(message, kind) {
 
 $('search').addEventListener('input', (e) => {
   state.q = e.target.value;
-  if ((state.cat === '__updates' || state.cat === '__craft') && state.q.trim()) {
+  if (state.cat === '__updates' && state.q.trim()) {
     state.cat = '__all';
     renderSidebar();
   }
@@ -1836,13 +1551,6 @@ document.querySelectorAll('.mode-dot').forEach((b) => {
 $('r-add').addEventListener('click', addRepo);
 $('update-all').addEventListener('click', () => startUpdate(null));
 $('updates-refresh').addEventListener('click', () => loadUpdates(true));
-$('craft-refresh').addEventListener('click', () => loadCraft(true));
-document.querySelectorAll('[data-craft-filter]').forEach((b) => {
-  b.addEventListener('click', () => {
-    state.craft.filter = b.dataset.craftFilter;
-    renderCraft();
-  });
-});
 $('pkg-close').addEventListener('click', () => $('pkg').close());
 $('pkg').addEventListener('click', (e) => {
   if (e.target === $('pkg')) $('pkg').close();

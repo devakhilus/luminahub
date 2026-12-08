@@ -68,7 +68,6 @@
         <button class="nav-item active" data-cat="__all">Discover</button>
         <button class="nav-item" data-cat="__installed">Installed</button>
         <button class="nav-item" data-cat="__updates">Updates<span class="nav-badge" id="updates-badge" hidden></span></button>
-        <button class="nav-item" data-cat="__craft">Craft apps<span class="nav-badge" id="craft-badge" hidden></span></button>
         <div class="nav-label">Categories</div>
         <div id="cats"></div>
       </nav>
@@ -139,46 +138,6 @@
           <div class="bar"><div class="bar-fill" id="u-job-bar"></div></div>
           <pre class="log" id="u-log"></pre>
         </div>
-      </section>
-
-      <section class="section" id="craft-view" hidden>
-        <div class="craft-banner">
-          <div class="craft-banner-text">
-            <h2>Craft apps</h2>
-            <p>The Craft App Suite from ArtCraft — PhotoCraft, FilmCraft, VectorCraft and friends. Lumina Hub picks the build for this computer, checks it against the published SHA-256 and updates it from here.</p>
-            <div class="craft-links">
-              <a href="https://getartcraft.com/" target="_blank" rel="noreferrer">getartcraft.com →</a>
-              <span class="craft-note" id="craft-note"></span>
-            </div>
-          </div>
-          <div class="craft-stats">
-            <div><strong id="craft-installed-count">0</strong><span>installed</span></div>
-            <div><strong id="craft-update-count">0</strong><span>updates</span></div>
-          </div>
-        </div>
-        <div class="updates-bar">
-          <div class="craft-chips" role="group" aria-label="Show craft apps">
-            <button class="chip-btn active" type="button" data-craft-filter="all">All</button>
-            <button class="chip-btn" type="button" data-craft-filter="installed">Installed</button>
-            <button class="chip-btn" type="button" data-craft-filter="updates">Updates</button>
-          </div>
-          <button class="btn btn-ghost btn-mini" id="craft-refresh">Refresh the catalogue</button>
-          <span class="hint" id="craft-hint"></span>
-        </div>
-        <div class="job-panel" id="c-job" hidden>
-          <div class="job-head">
-            <span id="c-job-msg">Installing…</span>
-            <span id="c-job-pct"></span>
-          </div>
-          <div class="bar"><div class="bar-fill" id="c-job-bar"></div></div>
-          <pre class="log" id="c-log"></pre>
-        </div>
-        <div class="empty" id="craft-empty" hidden>
-          <div class="empty-icon">🎨</div>
-          <h3>Reading the Craft catalogue…</h3>
-          <p>One request lists the whole suite.</p>
-        </div>
-        <div class="grid" id="craft-grid"></div>
       </section>
 
       <section class="section repo-section" id="repo-section" hidden>

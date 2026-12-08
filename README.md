@@ -109,19 +109,12 @@ Chromium app window, then Firefox, then your default browser.
   version of every package, and updates one package or everything in a click. A count sits next to
   the menu entry, and installed apps with a pending update show an **Update** button instead of
   *Installed*.
-- **Craft apps** lists every app in the Craft App Suite — PhotoCraft, FilmCraft, VectorCraft,
-  WordCraft and the rest — from the same signed catalogue the Craft launcher itself reads. Each card
-  shows the version on this computer and the latest release; **Install** and **Update** fetch the
-  build for your distribution and processor straight from the app's own release, check it against
-  the published SHA-256, then hand it to `apt`, `dnf`, `zypper` or `pacman` (or drop an AppImage in
-  `~/Applications` where no native build fits). Nothing is installed before the checksum matches.
 
 ## How it works
 
 | Piece | Detail |
 | --- | --- |
 | Catalog | `src/catalog.json` — name, description, category, and package names per package manager plus the Flatpak id |
-| Craft apps | `getartcraft.com/launcher-catalog.toml` — the signed suite catalogue, cached in `~/.cache/luminahub/craft` for six hours, with each app's artwork kept beside it |
 | Distribution detection | `/etc/os-release` first, then verified against the binaries actually present |
 | Installed state | `rpm -qa`, `dpkg-query`, `pacman -Qq`, `apk info`, `flatpak list` (cached for 4 s) |
 | Install source | Chosen per app in the UI: the distribution's repository or Flatpak (Flathub, per-user) |
