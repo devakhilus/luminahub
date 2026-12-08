@@ -2947,6 +2947,8 @@ struct State {
     updates_cache: Mutex<Option<(Instant, serde_json::Value)>>,
     /// Every available package, read once in the background so search is instant.
     repo_index: Mutex<Option<RepoIndex>>,
+    /// The Craft App Suite catalogue, kept in memory between page loads.
+    craft: Mutex<Option<CraftCache>>,
     index_busy: AtomicBool,
     started: Instant,
 }
@@ -3415,6 +3417,137 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
             *state.updates_cache.lock().unwrap() = Some((Instant::now(), value.clone()));
             let _ = request.respond(respond_json(200, value));
         }
+        (Method::Get, "/api/craft") => {
+            let force = query_param(&url, "refresh").map(|v| v == "1").unwrap_or(false);
+            let env = state.env();
+            let (apps, error) = craft_apps(&state, force);
+            let names: Vec<String> = apps.iter().map(|a| a.package(&env.pm)).collect();
+            let versions = installed_versions(&env, &names);
+            let plan = craft_plan(&env);
+            let can_elevate = elevation(&env).is_some();
+            let mut list = Vec::new();
+            let mut installed_count = 0usize;
+            let mut update_count = 0usize;
+            for app in &apps {
+                let pkg = app.package(&env.pm);
+                let current = versions.get(&pkg.to_lowercase()).cloned().unwrap_or_default();
+                let installed = !current.is_empty();
+                let update = installed && version_is_newer(&app.version, &current);
+                if installed {
+                    installed_count += 1;
+                }
+                if update {
+                    update_count += 1;
+                }
+                let asset = plan.and_then(|p| craft_asset(app, p.suffix));
+                let reason = if plan.is_none() {
+                    "The Craft suite ships .deb, .rpm and AppImage builds, which this package manager cannot install."
+                        .to_string()
+                } else if asset.is_none() {
+                    format!("No Craft build for this processor ({}).", std::env::consts::ARCH)
+                } else {
+                    String::new()
+                };
+                list.push(serde_json::json!({
+                    "id": app.id,
+                    "name": app.name,
+                    "tagline": app.tagline,
+                    "publisher": app.publisher,
+                    "repo": app.repo,
+                    "website": app.website,
+                    "icon": app.icon,
+                    "page": app.page,
+                    "color": app.color,
+                    "version": app.version,
+                    "tag": app.tag,
+                    "package": pkg,
+                    "installed": installed,
+                    "installed_version": current,
+                    "update": update,
+                    "available": asset.is_some(),
+                    "reason": reason,
+                    "needs_password": asset.is_some()
+                        && plan.map(|p| p.root).unwrap_or(false)
+                        && !can_elevate,
+                    "asset": asset.map(|a| a.name.clone()).unwrap_or_default(),
+                }));
+            }
+            let _ = request.respond(respond_json(
+                200,
+                serde_json::json!({
+                    "apps": list,
+                    "count": apps.len(),
+                    "installed": installed_count,
+                    "updates": update_count,
+                    "error": if error.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        serde_json::json!(error)
+                    },
+                    "env": env,
+                    "suite": CRAFT_SUITE_URL,
+                    "checked": now_secs(),
+                }),
+            ));
+        }
+        (Method::Get, "/api/craft/icon") => {
+            let id = query_param(&url, "id").unwrap_or_default();
+            let (apps, _) = craft_apps(&state, false);
+            let icon = apps
+                .iter()
+                .find(|a| a.id == id)
+                .and_then(craft_icon_file)
+                .and_then(|path| std::fs::read(&path).ok());
+            match icon {
+                Some(data) => {
+                    let _ = request.respond(respond_bytes("image/png", data, "public, max-age=604800"));
+                }
+                None => {
+                    let _ = request
+                        .respond(respond_json(404, serde_json::json!({"error": "no icon"})));
+                }
+            }
+        }
+        (Method::Post, "/api/craft/install") => {
+            let body = body_json(&mut request);
+            let id = body
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let env = state.env();
+            let (apps, _) = craft_apps(&state, false);
+            let Some(app) = apps.iter().find(|a| a.id == id) else {
+                let _ = request.respond(respond_json(
+                    404,
+                    serde_json::json!({"error": "That app is not in the Craft catalogue. Refresh it and try again."}),
+                ));
+                return;
+            };
+            let Some(plan) = craft_plan(&env) else {
+                let _ = request.respond(respond_json(
+                    409,
+                    serde_json::json!({"error": "This distribution's package manager cannot install the Craft builds."}),
+                ));
+                return;
+            };
+            let Some(asset) = craft_asset(app, plan.suffix) else {
+                let _ = request.respond(respond_json(
+                    409,
+                    serde_json::json!({"error": format!("No Craft build for this processor ({}).", std::env::consts::ARCH)}),
+                ));
+                return;
+            };
+            let Some((script, root, label)) = craft_install_script(&env, app, asset) else {
+                let _ = request.respond(respond_json(
+                    409,
+                    serde_json::json!({"error": "Lumina Hub cannot install this build on this system."}),
+                ));
+                return;
+            };
+            let result = craft_result(&state, &env, &app.id, script, &label, root);
+            let _ = request.respond(respond_json(200, result));
+        }
         (Method::Get, "/api/search") => {
             let query = query_param(&url, "q").unwrap_or_default();
             let query = query.trim().to_string();
@@ -3825,6 +3958,527 @@ fn handle(state: Arc<State>, mut request: tiny_http::Request) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Craft apps
+// ---------------------------------------------------------------------------------------------
+
+/// The signed catalogue the Craft launcher itself reads (`getartcraft.com/launcher-catalog.toml`):
+/// every app in the suite, its latest stable version and the exact Linux build with its SHA-256.
+/// One request covers the whole suite, so GitHub's unauthenticated hourly limit never bites.
+const CRAFT_CATALOG_URL: &str = "https://getartcraft.com/launcher-catalog.toml";
+const CRAFT_SUITE_URL: &str = "https://getartcraft.com/";
+/// How long the catalogue on disk is trusted before it is fetched again.
+const CRAFT_CATALOG_TTL: u64 = 6 * 3600;
+
+#[derive(Clone, Debug, Default)]
+struct CraftAsset {
+    name: String,
+    url: String,
+    sha256: String,
+}
+
+#[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
+struct CraftApp {
+    id: String,
+    name: String,
+    tagline: String,
+    publisher: String,
+    repo: String,
+    website: String,
+    icon: String,
+    page: String,
+    version: String,
+    tag: String,
+    deb: String,
+    rpm: String,
+    flatpak: String,
+    color: String,
+    assets: Vec<CraftAsset>,
+}
+
+impl CraftApp {
+    /// The native package name the system's own tooling (rpm, dpkg, pacman) knows this app by.
+    fn package(&self, pm: &str) -> String {
+        let name = match pm {
+            "apt" => self.deb.as_str(),
+            "pacman" => "",
+            _ => self.rpm.as_str(),
+        };
+        if name.is_empty() {
+            self.id.clone()
+        } else {
+            name.to_string()
+        }
+    }
+}
+
+struct CraftCache {
+    at: Instant,
+    apps: Vec<CraftApp>,
+    error: String,
+}
+
+/// A plain TOML string value, unescaped. Everything else is left as it was read.
+fn toml_string(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.len() < 2 || !raw.starts_with('"') || !raw.ends_with('"') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw[1..raw.len() - 1].chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// `[47, 123, 245]` as a CSS colour.
+fn toml_hex_color(raw: &str) -> Option<String> {
+    let parts: Vec<u8> = raw
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .filter_map(|p| p.trim().parse::<u8>().ok())
+        .collect();
+    if parts.len() < 3 {
+        return None;
+    }
+    Some(format!("#{:02x}{:02x}{:02x}", parts[0], parts[1], parts[2]))
+}
+
+/// Reads the parts of the Craft catalogue Lumina Hub needs: the app, its latest stable version and
+/// that release's downloads. The file always lists a stable release first, then prereleases and
+/// nightlies, so only the stable block is kept.
+fn parse_craft_catalog(text: &str) -> Vec<CraftApp> {
+    let mut apps: Vec<CraftApp> = Vec::new();
+    let mut stable = false;
+    // 0 = app details, 1 = long description, 2 = release header, 3 = release download.
+    let mut place = 0u8;
+
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        // Table headers, with or without the doubled brackets arrays use.
+        if line.starts_with('[') {
+            let header = line.trim_start_matches('[').trim_end_matches(']').trim();
+            if header == "apps" {
+                apps.push(CraftApp {
+                    color: "#5b7cfa".to_string(),
+                    ..Default::default()
+                });
+                stable = false;
+                place = 0;
+            } else if header.starts_with("apps.details") {
+                stable = false;
+                place = 1;
+            } else if header.starts_with("apps.releases.") {
+                stable = header.starts_with("apps.releases.stable");
+                if header.ends_with(".assets") {
+                    place = 3;
+                    if stable {
+                        if let Some(app) = apps.last_mut() {
+                            app.assets.push(CraftAsset::default());
+                        }
+                    }
+                } else {
+                    place = 2;
+                }
+            } else {
+                stable = false;
+                place = 0;
+            }
+            continue;
+        }
+
+        if let Some((key, value)) = line.split_once('=') {
+            let Some(app) = apps.last_mut() else { continue };
+            let key = key.trim();
+            let value = value.trim();
+            if place == 0 {
+                match key {
+                    "id" => app.id = toml_string(value),
+                    "name" => app.name = toml_string(value),
+                    "tagline" => app.tagline = toml_string(value),
+                    "publisher" => app.publisher = toml_string(value),
+                    "repo" => app.repo = toml_string(value),
+                    "website" => app.website = toml_string(value),
+                    "icon_url" => app.icon = toml_string(value),
+                    "deb_package" => app.deb = toml_string(value),
+                    "rpm_package" => app.rpm = toml_string(value),
+                    "flatpak_id" => app.flatpak = toml_string(value),
+                    "color" => {
+                        if let Some(hex) = toml_hex_color(value) {
+                            app.color = hex;
+                        }
+                    }
+                    _ => {}
+                }
+            } else if place == 2 && stable {
+                match key {
+                    "tag" => app.tag = toml_string(value),
+                    "version" => app.version = toml_string(value),
+                    "html_url" => app.page = toml_string(value),
+                    _ => {}
+                }
+            } else if place == 3 && stable {
+                if let Some(asset) = app.assets.last_mut() {
+                    match key {
+                        "name" => asset.name = toml_string(value),
+                        "download_url" => asset.url = toml_string(value),
+                        "sha256" => asset.sha256 = toml_string(value),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    apps.retain(|a| !a.id.is_empty() && !a.version.is_empty());
+    apps
+}
+
+/// The processor name the Craft releases use, when they build for it.
+fn craft_arch() -> Option<&'static str> {
+    match std::env::consts::ARCH {
+        "x86_64" => Some("x86_64"),
+        "aarch64" => Some("aarch64"),
+        _ => None,
+    }
+}
+
+fn craft_asset<'a>(app: &'a CraftApp, suffix: &str) -> Option<&'a CraftAsset> {
+    let arch = craft_arch()?;
+    let marker = format!("linux-{}", arch);
+    app.assets
+        .iter()
+        .find(|a| a.name.ends_with(suffix) && a.name.contains(&marker) && !a.url.is_empty())
+}
+
+/// Which build this system should get, and whether installing it needs the administrator password.
+#[derive(Clone, Copy)]
+struct CraftPlan {
+    suffix: &'static str,
+    root: bool,
+    label: &'static str,
+}
+
+fn craft_plan(env: &Environment) -> Option<CraftPlan> {
+    Some(match env.pm.as_str() {
+        "apt" => CraftPlan {
+            suffix: ".deb",
+            root: true,
+            label: "the release .deb",
+        },
+        "dnf" | "zypper" => CraftPlan {
+            suffix: ".rpm",
+            root: true,
+            label: "the release .rpm",
+        },
+        "pacman" => CraftPlan {
+            suffix: ".pkg.tar.zst",
+            root: true,
+            label: "the pacman package",
+        },
+        // Alpine cannot run these glibc builds, so nothing is offered there.
+        "apk" => return None,
+        // Anything else gets the self-contained AppImage, which needs no password at all.
+        _ => CraftPlan {
+            suffix: ".AppImage",
+            root: false,
+            label: "the release AppImage",
+        },
+    })
+}
+
+/// Downloads with whatever the machine has, so the install works on a minimal system too.
+const CRAFT_FETCH: &str = "fetch() { if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 --max-time 900 -o \"$2\" \"$1\"; else wget -q -O \"$2\" \"$1\"; fi; }";
+
+fn craft_clean(value: &str) -> String {
+    value.replace('\'', "").replace('\n', " ").trim().to_string()
+}
+
+/// The shell steps that install one Craft app: download the published build, check it against the
+/// catalogue's SHA-256, then hand it to the system's own installer.
+fn craft_install_script(
+    env: &Environment,
+    app: &CraftApp,
+    asset: &CraftAsset,
+) -> Option<(String, bool, String)> {
+    let plan = craft_plan(env)?;
+    let mut lines = vec!["set -eu".to_string(), CRAFT_FETCH.to_string()];
+    lines.push(format!(
+        "echo \"Downloading {} {} from github.com/{}\"",
+        craft_clean(&app.name),
+        craft_clean(&app.version),
+        craft_clean(&app.repo)
+    ));
+
+    if plan.root {
+        // The package managers recognise a local file by its path and its extension.
+        let file = format!("app{}", plan.suffix);
+        let target = format!("\"$TMP/{}\"", file);
+        lines.push("TMP=\"$(mktemp -d)\"".to_string());
+        lines.push("trap 'rm -rf \"$TMP\"' EXIT".to_string());
+        lines.push(format!("fetch '{}' {}", asset.url, target));
+        if !asset.sha256.is_empty() {
+            lines.push(format!(
+                "printf '%s  %s\\n' '{}' {} | sha256sum -c -",
+                craft_clean(&asset.sha256),
+                target
+            ));
+        }
+        let install = match env.pm.as_str() {
+            "apt" => format!("apt-get install -y {}", target),
+            "dnf" => format!("dnf install -y {}", target),
+            "zypper" => format!("zypper --non-interactive install {}", target),
+            "pacman" => format!("pacman -U --noconfirm {}", target),
+            _ => return None,
+        };
+        lines.push(install);
+        return Some((lines.join("\n"), true, plan.label.to_string()));
+    }
+
+    // No administrator password: the AppImage goes into the person's own folder with a menu entry.
+    let file = format!("{}.AppImage", craft_clean(&app.id));
+    let entry = format!("{}.desktop", craft_clean(&app.id));
+    lines.push("DIR=\"$HOME/Applications\"".to_string());
+    lines.push("mkdir -p \"$DIR\" \"$HOME/.local/share/applications\"".to_string());
+    lines.push(format!("fetch '{}' \"$DIR/{}\"", asset.url, file));
+    if !asset.sha256.is_empty() {
+        lines.push(format!(
+            "printf '%s  %s\\n' '{}' \"$DIR/{}\" | sha256sum -c -",
+            craft_clean(&asset.sha256),
+            file
+        ));
+    }
+    lines.push(format!("chmod +x \"$DIR/{}\"", file));
+    lines.push(format!(
+        "printf '%s\\n' '[Desktop Entry]' 'Type=Application' 'Name={}' 'Comment={}' 'Exec='\"$DIR/{}\" 'Categories=Graphics;' 'Terminal=false' > \"$HOME/.local/share/applications/{}\"",
+        craft_clean(&app.name),
+        craft_clean(&app.tagline),
+        file,
+        entry
+    ));
+    lines.push(format!("echo '{} is in your applications menu.'", craft_clean(&app.name)));
+    Some((lines.join("\n"), false, plan.label.to_string()))
+}
+
+fn craft_result(
+    state: &Arc<State>,
+    env: &Environment,
+    app_id: &str,
+    script: String,
+    label: &str,
+    root: bool,
+) -> serde_json::Value {
+    if !root {
+        let job = start_job(
+            &state.jobs,
+            app_id,
+            "craft",
+            vec!["sh".to_string(), "-c".to_string(), script],
+            label.to_string(),
+        );
+        return serde_json::json!({"state": "job", "job": job});
+    }
+    let mut argv: Vec<String> = match elevation_prefix(env) {
+        Some(prefix) => prefix,
+        None => vec!["sudo".to_string()],
+    };
+    argv.push("sh".into());
+    argv.push("-c".into());
+    argv.push(script.clone());
+    let manual = format!("sudo sh -c {}", shell_quote(&script));
+    if elevation(env).is_some() {
+        let job = start_job(&state.jobs, app_id, "craft", argv, label.to_string());
+        return serde_json::json!({"state": "job", "job": job});
+    }
+    if env.terminal.is_some() {
+        if let Some(terminal) = launch_in_terminal(env, argv) {
+            return serde_json::json!({"state": "terminal", "terminal": terminal, "command": manual});
+        }
+    }
+    serde_json::json!({"state": "manual", "command": manual})
+}
+
+fn craft_dir() -> PathBuf {
+    let base = std::env::var("XDG_CACHE_HOME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| format!("{}/.cache", home_dir()));
+    PathBuf::from(base).join("luminahub").join("craft")
+}
+
+/// Downloads one file with whatever the machine has, into `path`, only keeping it when it looks
+/// complete. Nothing is written over a good copy unless the new one arrives in full.
+fn craft_fetch(url: &str, path: &Path, min_bytes: u64) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            return Err(format!("Could not create {}: {}", dir.display(), e));
+        }
+    }
+    let part = path.with_extension("part");
+    let mut last = "no downloader found".to_string();
+    for prog in ["curl", "wget"] {
+        if !have(prog) {
+            continue;
+        }
+        let args: Vec<String> = if prog == "curl" {
+            vec![
+                "-fsSL".to_string(),
+                "--max-time".to_string(),
+                "60".to_string(),
+                "-o".to_string(),
+                part.display().to_string(),
+                url.to_string(),
+            ]
+        } else {
+            vec![
+                "-q".to_string(),
+                "-T".to_string(),
+                "60".to_string(),
+                "-O".to_string(),
+                part.display().to_string(),
+                url.to_string(),
+            ]
+        };
+        match run_timeout(prog, args, 90) {
+            Some((true, _)) => {
+                let len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                if len >= min_bytes {
+                    return std::fs::rename(&part, path)
+                        .map_err(|e| format!("Could not keep the download: {}", e));
+                }
+                last = format!("the download was empty ({} bytes)", len);
+            }
+            Some((false, text)) => {
+                last = text
+                    .lines()
+                    .last()
+                    .unwrap_or("the download failed")
+                    .to_string();
+            }
+            None => last = "the download took too long".to_string(),
+        }
+    }
+    let _ = std::fs::remove_file(&part);
+    Err(format!("Could not download {}: {}.", url, last))
+}
+
+/// The app's artwork, kept on disk so the grid draws instantly and works offline.
+fn craft_icon_path(app: &CraftApp) -> Option<PathBuf> {
+    let name = app.icon.rsplit('/').next()?.to_string();
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    Some(craft_dir().join("icons").join(clean))
+}
+
+fn craft_icon_file(app: &CraftApp) -> Option<PathBuf> {
+    let path = craft_icon_path(app)?;
+    if path.is_file() {
+        return Some(path);
+    }
+    if app.icon.is_empty() {
+        return None;
+    }
+    craft_fetch(&app.icon, &path, 512).ok()?;
+    Some(path)
+}
+
+fn craft_apps(state: &State, force: bool) -> (Vec<CraftApp>, String) {
+    {
+        let guard = state.craft.lock().unwrap();
+        if let Some(cache) = guard.as_ref() {
+            if !force && cache.at.elapsed() < Duration::from_secs(600) {
+                return (cache.apps.clone(), cache.error.clone());
+            }
+        }
+    }
+    let path = craft_dir().join("launcher-catalog.toml");
+    let stale = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|age| age.as_secs() >= CRAFT_CATALOG_TTL)
+        .unwrap_or(true);
+    let mut error = String::new();
+    if force || stale {
+        if let Err(e) = craft_fetch(CRAFT_CATALOG_URL, &path, 4096) {
+            error = match std::fs::metadata(&path) {
+                // An old copy is better than nothing: say so, but keep showing the suite.
+                Ok(_) => format!("Showing the catalogue saved earlier. {}", e),
+                Err(_) => e,
+            };
+        }
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let apps = parse_craft_catalog(&text);
+    if apps.is_empty() && error.is_empty() {
+        error = "The Craft catalogue was empty. Check the internet connection and try again.".to_string();
+    }
+    *state.craft.lock().unwrap() = Some(CraftCache {
+        at: Instant::now(),
+        apps: apps.clone(),
+        error: error.clone(),
+    });
+    (apps, error)
+}
+
+fn version_numbers(value: &str) -> Vec<u64> {
+    value
+        .trim()
+        .trim_start_matches('v')
+        .split(['-', '+', '~'])
+        .next()
+        .unwrap_or("")
+        .split('.')
+        .map(|part| {
+            part.chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .parse::<u64>()
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+/// True when `latest` is a newer release than `installed`, comparing the numbers only (a package
+/// version like `0.24.3-1.fc41` still matches the release `0.24.3`).
+fn version_is_newer(latest: &str, installed: &str) -> bool {
+    if latest.trim().is_empty() || installed.trim().is_empty() {
+        return false;
+    }
+    let new = version_numbers(latest);
+    let old = version_numbers(installed);
+    for i in 0..new.len().max(old.len()) {
+        let a = *new.get(i).unwrap_or(&0);
+        let b = *old.get(i).unwrap_or(&0);
+        if a != b {
+            return a > b;
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------------------------
 // Opening the window
 // ---------------------------------------------------------------------------------------------
 
@@ -3962,6 +4616,7 @@ fn main() {
         search_cache: Mutex::new(HashMap::new()),
         updates_cache: Mutex::new(None),
         repo_index: Mutex::new(None),
+        craft: Mutex::new(None),
         index_busy: AtomicBool::new(false),
         started: Instant::now(),
     });

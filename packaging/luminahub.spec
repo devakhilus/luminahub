@@ -1,5 +1,5 @@
 Name:           luminahub
-Version:        0.7.1
+Version:        0.8.0
 Release:        1%{?dist}
 Summary:        Lumina Hub by Akhil Uthaman - app store for every Linux distribution
 License:        MIT
@@ -44,6 +44,12 @@ install -m 0644 /tmp/luminahub-debroot/usr/share/icons/hicolor/scalable/apps/lum
 /usr/share/icons/hicolor/scalable/apps/luminahub.svg
 
 %changelog
+* Tue Dec 08 2026 Akhil Uthaman <akhil@localhost> - 0.8.0-1
+- Craft apps: a new menu that lists the Craft App Suite from the same signed catalogue
+  the Craft launcher reads, installs the build for this distribution and processor from
+  the app's own release after checking its SHA-256, and offers Update when a newer
+  release is out.
+
 * Mon Dec 07 2026 Akhil Uthaman <akhil@localhost> - 0.7.1-1
 - Updates: the refresh button now asks dnf for fresh repository metadata, so a new
   release shows up right away instead of after dnf's 48-hour cache, and without
